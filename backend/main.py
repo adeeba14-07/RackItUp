@@ -25,6 +25,7 @@ import shutil
 import sys
 import tempfile
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -284,6 +285,37 @@ def annotate_image(image_path: Path, detections: list[dict]) -> tuple[Path, int,
     return output_path, width, height
 
 
+WEATHER_NUMERIC_FIELDS = ("temperature_c", "humidity_pct", "wind_kph")
+
+
+def _normalise_weather(reading: object) -> dict:
+    """Coerce a weather lookup result into the shape ``Weather`` expects.
+
+    ``get_real_weather`` answers with a dict, but it used to answer with the bare
+    description string, and a long-running process keeps whichever version of the
+    module it imported. Unpacking that string raised
+    ``TypeError: 'str' object is not a mapping`` and took the whole analysis down,
+    so a string is read as a description whose numbers are simply unknown.
+
+    Raises:
+        WeatherLookupError: The reading carries no usable description, so the
+            caller should fall back to the mock sentence.
+    """
+    if isinstance(reading, str):
+        description = reading.strip()
+        numbers: dict[str, object] = {field: None for field in WEATHER_NUMERIC_FIELDS}
+    elif isinstance(reading, Mapping):
+        description = str(reading.get("description") or "").strip()
+        numbers = {field: reading.get(field) for field in WEATHER_NUMERIC_FIELDS}
+    else:
+        raise WeatherLookupError(f"The weather lookup returned {type(reading).__name__}, not a reading.")
+
+    if not description:
+        raise WeatherLookupError("The weather lookup returned no description.")
+
+    return {"description": description, **numbers}
+
+
 def current_weather(lat: float, lon: float) -> dict:
     """Current conditions at the site, falling back to the mock when offline.
 
@@ -293,7 +325,7 @@ def current_weather(lat: float, lon: float) -> dict:
     fields are ``None`` in that case, and the dashboard omits them.
     """
     try:
-        return {**get_real_weather(lat, lon), "source": "live"}
+        return {**_normalise_weather(get_real_weather(lat, lon)), "source": "live"}
     except WeatherLookupError:
         return {
             "description": get_weather_mock(),

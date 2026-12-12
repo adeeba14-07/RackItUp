@@ -48,7 +48,7 @@ def _number(value, cast, scale: float = 1.0):
 
 
 def get_real_weather(lat: float, lon: float) -> dict:
-    """Return the current weather at ``lat``/``lon`` as a short description.
+    """Return the current conditions at ``lat``/``lon`` as a dict.
 
     Calls OpenWeatherMap's current-conditions endpoint and returns the first
     condition's ``description``, e.g. ``"heavy rain"`` or ``"clear sky"``.
@@ -57,11 +57,6 @@ def get_real_weather(lat: float, lon: float) -> dict:
         The conditions at that point, ready to merge into the API response:
         ``{"description", "temperature_c", "humidity_pct", "wind_kph"}``. The
         numeric fields are ``None`` when OpenWeatherMap omits them.
-
-
-    Returns:
-        The lowercase description, ready to drop into ``format_prompt``'s
-        ``weather_str``.
 
     Raises:
         WeatherLookupError: The API was unreachable, rejected the key, timed
