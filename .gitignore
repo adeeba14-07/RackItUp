@@ -1,1 +1,5 @@
 __pycache__/
+
+# Annotated frames written by /analyze. Runtime output, recreated on demand,
+# and backend/main.py mkdirs the folder at startup.
+backend/static/
