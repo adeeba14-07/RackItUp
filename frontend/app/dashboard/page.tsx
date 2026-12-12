@@ -158,7 +158,7 @@ function StructureFormFields({
             value={value.name}
             onChange={(event) => set({ name: event.target.value })}
             disabled={disabled}
-            placeholder="Forth Bridge — North Girder, Span 7"
+            placeholder="North girder, span 7"
             className={INPUT_CLASS}
           />
         </Field>
