@@ -53,7 +53,7 @@ from integration import (  # noqa: E402
     get_weather_mock,
 )
 from rules import get_fallback_risk  # noqa: E402
-from vision.detect import CONFIDENCE_THRESHOLD, IMAGE_SUFFIXES, MODEL_PATH, detect_cracks  # noqa: E402
+from backend.vision.detect import CONFIDENCE_THRESHOLD, IMAGE_SUFFIXES, MODEL_PATH, detect_cracks  # noqa: E402
 
 logger = logging.getLogger("cracksight.api")
 

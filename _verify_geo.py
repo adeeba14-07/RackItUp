@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import integration  # noqa: E402
 from backend.main import app  # noqa: E402
-from vision.detect import CONFIDENCE_THRESHOLD  # noqa: E402
+from backend.vision.detect import CONFIDENCE_THRESHOLD  # noqa: E402
 
 failures: list[str] = []
 
