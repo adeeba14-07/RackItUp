@@ -22,12 +22,10 @@ def get_weather_mock():
     return "140mm rain last week, coastal, high traffic"
 
 
-# OpenWeatherMap current conditions. The key is read from the environment so it
-# can be rotated without editing this file; the literal is only the local default.
+# OpenWeatherMap current conditions. The key lives only in the environment, so it
+# is never committed; without it the live lookup is skipped and the mock is used.
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
-OPENWEATHER_API_KEY = os.environ.get(
-    "OPENWEATHER_API_KEY", "c12672bd0e3027b8632e673eba751c26"
-)
+OPENWEATHER_API_KEY = os.environ.get("OPENWEATHER_API_KEY")
 
 # A stalled weather call must not hold up the whole /analyze response.
 WEATHER_TIMEOUT_SECONDS = 8
@@ -47,22 +45,37 @@ def _number(value, cast, scale: float = 1.0):
         return None
 
 
-def get_real_weather(lat: float, lon: float) -> dict:
-    """Return the current conditions at ``lat``/``lon`` as a dict.
+def fallback_weather() -> dict:
+    """The stand-in reading used when the live lookup cannot answer.
 
-    Calls OpenWeatherMap's current-conditions endpoint and returns the first
-    condition's ``description``, e.g. ``"heavy rain"`` or ``"clear sky"``.
+    Carries every key a real reading has, so a caller can merge it without
+    checking the type, and flags itself as ``"mock"`` so the dashboard never
+    presents it as a live observation.
+    """
+    return {
+        "description": get_weather_mock(),
+        "temperature_c": None,
+        "humidity_pct": None,
+        "wind_kph": None,
+        "source": "mock",
+    }
+
+
+def _fetch_weather(lat: float, lon: float) -> dict:
+    """Call OpenWeatherMap and return the reading, raising when it is unusable.
 
     Returns:
         The conditions at that point, ready to merge into the API response:
-        ``{"description", "temperature_c", "humidity_pct", "wind_kph"}``. The
-        numeric fields are ``None`` when OpenWeatherMap omits them.
+        ``{"description", "temperature_c", "humidity_pct", "wind_kph", "source"}``.
+        The numeric fields are ``None`` when OpenWeatherMap omits them.
 
     Raises:
         WeatherLookupError: The API was unreachable, rejected the key, timed
-            out, or answered without a usable description. Callers are expected
-            to fall back to ``get_weather_mock()``.
+            out, or answered without a usable description.
     """
+    if not OPENWEATHER_API_KEY:
+        raise WeatherLookupError("OPENWEATHER_API_KEY is not set, so live weather is unavailable.")
+
     try:
         response = requests.get(
             OPENWEATHER_URL,
@@ -99,7 +112,27 @@ def get_real_weather(lat: float, lon: float) -> dict:
         "humidity_pct": _number(main.get("humidity"), int),
         # OpenWeatherMap reports wind in m/s; the dashboard speaks km/h.
         "wind_kph": _number(wind.get("speed"), float, scale=3.6),
+        "source": "live",
     }
+
+
+def get_real_weather(lat: float, lon: float) -> dict:
+    """Return the current conditions at ``lat``/``lon``, never raising.
+
+    Always answers with a dict carrying ``description``, ``temperature_c``,
+    ``humidity_pct``, ``wind_kph`` and ``source``. When the live lookup cannot
+    produce a reading, ``fallback_weather()`` is returned instead — same keys,
+    unknown numbers, ``source`` set to ``"mock"``.
+
+    This is the contract callers rely on: the result is a dict, so it can be
+    merged straight into a response. An earlier build returned the bare
+    description string here, and unpacking that raised
+    ``TypeError: 'str' object is not a mapping`` and took ``/analyze`` down.
+    """
+    try:
+        return _fetch_weather(lat, lon)
+    except WeatherLookupError:
+        return fallback_weather()
 
 def calculate_severity(detections: list[dict], image_width: int = 1920, image_height: int = 1080) -> dict:
     """Takes the YOLO output and calculates severity based on bounding box size."""
