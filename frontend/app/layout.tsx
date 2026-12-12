@@ -16,6 +16,11 @@ export const metadata: Metadata = {
   title: "CrackSight — See the unseen. Secure the structure.",
   description:
     "AI crack detection for structural inspection. See the unseen. Secure the structure.",
+  icons: {
+    icon: [{ url: "/logo-icon.png", type: "image/png", sizes: "1024x1024" }],
+    shortcut: ["/logo-icon.png"],
+    apple: [{ url: "/logo-icon.png", sizes: "1024x1024" }],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

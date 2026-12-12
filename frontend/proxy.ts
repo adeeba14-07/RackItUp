@@ -58,7 +58,7 @@ export async function proxy(request: NextRequest) {
     return redirectTo(`/login?next=${next}`);
   }
 
-  if (user && pathname === "/login") {
+  if (user && (pathname === "/login" || pathname === "/signup")) {
     return redirectTo("/dashboard");
   }
 
@@ -72,5 +72,6 @@ export const config = {
     "/scan",
     "/scan/:path*",
     "/login",
+    "/signup",
   ],
 };

@@ -32,7 +32,7 @@
 
     // ---------- NAV ----------
     '<header class="cs-nav cs-glass" data-nav>',
-    '  <a class="cs-logo" href="#top" data-follow="Top"><span class="cs-logo-mark"><svg class="cs-logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg></span><span class="cs-logo-text">CrackSight</span></a>',
+    '  <a class="cs-logo" href="#top" data-follow="Top"><img class="cs-logo-img" src="/logo-text.png" alt="CrackSight" width="1465" height="420"/></a>',
     '  <nav class="cs-nav-links" aria-label="Sections">',
     '    <a href="#how" data-follow="How it works">How it works</a>',
     '    <a href="#tech" data-follow="The technology">Technology</a>',
@@ -64,7 +64,7 @@
     '      <a class="cs-btn cs-btn--ghost cs-btn--lg" href="#how" data-follow="Scroll down">See how it works</a>',
     '    </div>',
     '  </div>',
-    '  <div class="cs-scroll-cue" aria-hidden="true"><span>Scroll to watch the day pass</span><i></i></div>',
+    '  <div class="cs-scroll-cue" aria-hidden="true"><span>EMPOWERING SAFER INFRASTRUCTURE</span><i></i></div>',
     '</section>',
 
     // ---------- PROBLEM ----------
@@ -148,7 +148,7 @@
     '      <a class="cs-btn cs-btn--ghost cs-btn--lg" href="' + LINKS.app + '" data-follow="Dashboard">Open dashboard</a>',
     '    </div>',
     '  </div>',
-    '  <footer class="cs-foot">Built for Rack It Up 2026 &middot; CrackSight is a triage aid, not a substitute for a qualified engineer.</footer>',
+    '  <footer class="cs-foot">Every crack tells a story before the structure does. Secure the unseen</footer>',
     '</section>',
 
     '</main>',

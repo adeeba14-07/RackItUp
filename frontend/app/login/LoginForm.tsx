@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  User,
 } from "lucide-react";
 
 import Logo from "@/components/Logo";
@@ -77,27 +78,30 @@ function GoogleIcon() {
 export default function LoginForm({
   initialError,
   initialNext,
+  initialMode = "signin",
 }: {
   initialError: string | null;
   initialNext: string;
+  /** `/login` renders sign-in; `/signup` renders the same form in sign-up mode. */
+  initialMode?: "signin" | "signup";
 }) {
   const router = useRouter();
+  const mode = initialMode;
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [error, setError] = useState<string | null>(initialError);
   const [notice, setNotice] = useState<string | null>(null);
   const next = initialNext;
 
   const isLoading = pending !== null;
 
-  function toggleMode() {
-    setMode((current) => (current === "signin" ? "signup" : "signin"));
-    setError(null);
-    setNotice(null);
-  }
+  /** The other half of the pair, carrying the post-auth destination across. */
+  const otherModeHref =
+    (mode === "signin" ? "/signup" : "/login") +
+    (next && next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : "");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -114,6 +118,8 @@ export default function LoginForm({
       const { data, error: signUpError } = await supabase.auth.signUp({
         ...credentials,
         options: {
+          // Stored on the user record so the dashboard can greet them by name.
+          data: { full_name: fullName.trim() },
           emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
         },
       });
@@ -127,7 +133,6 @@ export default function LoginForm({
       // With "Confirm email" switched on Supabase returns a user but no session.
       if (!data.session) {
         setNotice(`Check ${credentials.email} for a confirmation link, then sign in.`);
-        setMode("signin");
         setPending(null);
         return;
       }
@@ -271,6 +276,34 @@ export default function LoginForm({
 
             <form onSubmit={handleSubmit} noValidate>
               <motion.div variants={item} className="space-y-5">
+                {mode === "signup" ? (
+                  <div>
+                    <label
+                      htmlFor="fullName"
+                      className="mb-2 block text-[11px] font-medium tracking-[0.16em] text-slate-300 uppercase"
+                    >
+                      Full Name
+                    </label>
+                    <div className="relative">
+                      <User
+                        aria-hidden
+                        className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-slate-400"
+                      />
+                      <input
+                        id="fullName"
+                        name="fullName"
+                        type="text"
+                        autoComplete="name"
+                        placeholder="Your full name"
+                        value={fullName}
+                        onChange={(event) => setFullName(event.target.value)}
+                        disabled={isLoading}
+                        className="w-full rounded-xl border border-white/15 bg-white/5 py-3 pr-4 pl-11 text-sm text-white placeholder:text-slate-500 focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/25 focus:outline-none disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
                 <div>
                   <label
                     htmlFor="email"
@@ -372,14 +405,12 @@ export default function LoginForm({
 
             <motion.p variants={item} className="mt-6 text-center text-xs text-slate-400">
               {mode === "signin" ? "No account yet?" : "Already have an account?"}{" "}
-              <button
-                type="button"
-                onClick={toggleMode}
-                disabled={isLoading}
-                className="font-medium text-cyan-200 transition-colors hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none disabled:opacity-60"
+              <Link
+                href={otherModeHref}
+                className="font-medium text-cyan-200 transition-colors hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
               >
                 {mode === "signin" ? "Create one" : "Sign in instead"}
-              </button>
+              </Link>
             </motion.p>
           </motion.div>
         </div>

@@ -54,9 +54,14 @@
   padding: 9px 12px 9px 16px; border-radius: 999px; transition: background-color .3s ease;
 }
 .cs-nav.is-solid { background-color: rgba(8, 12, 30, .55); }
-.cs-logo { display: inline-flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-weight: 800; letter-spacing: -.015em; }
-.cs-logo-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: #22d3ee; background: rgba(34, 211, 238, .10); border: 1px solid rgba(34, 211, 238, .30); }
-.cs-logo-icon { width: 16px; height: 16px; filter: drop-shadow(0 0 8px rgba(34, 211, 238, .8)); }
+.cs-logo { display: inline-flex; align-items: center; color: #fff; text-decoration: none; }
+/* The wordmark PNG has a flat #070b18 background, so the tile is painted the same
+   colour and rounded: the plate reads as part of the mark, not a box on the glass. */
+.cs-logo-img {
+  display: block; width: auto; height: 34px; border-radius: 9px; background: #070b18;
+  animation: cs-logo-float 3.6s ease-in-out infinite;
+}
+@keyframes cs-logo-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 .cs-nav-links { display: flex; gap: 6px; }
 .cs-nav-links a { color: rgba(255, 255, 255, .82); text-decoration: none; font-size: 14px; padding: 8px 12px; border-radius: 999px; transition: background .2s, color .2s; }
 .cs-nav-links a:hover { background: rgba(255, 255, 255, .12); color: #fff; }
