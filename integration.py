@@ -37,15 +37,27 @@ class WeatherLookupError(RuntimeError):
     """Raised when the live weather lookup cannot produce a description."""
 
 
-def get_real_weather(lat: float, lon: float) -> str:
+def _number(value, cast, scale: float = 1.0):
+    """Convert an optional numeric payload field, returning None when unusable."""
+    if value is None:
+        return None
+    try:
+        return cast(float(value) * scale)
+    except (TypeError, ValueError):
+        return None
+
+
+def get_real_weather(lat: float, lon: float) -> dict:
     """Return the current weather at ``lat``/``lon`` as a short description.
 
     Calls OpenWeatherMap's current-conditions endpoint and returns the first
     condition's ``description``, e.g. ``"heavy rain"`` or ``"clear sky"``.
 
-    Args:
-        lat: Latitude in decimal degrees.
-        lon: Longitude in decimal degrees.
+    Returns:
+        The conditions at that point, ready to merge into the API response:
+        ``{"description", "temperature_c", "humidity_pct", "wind_kph"}``. The
+        numeric fields are ``None`` when OpenWeatherMap omits them.
+
 
     Returns:
         The lowercase description, ready to drop into ``format_prompt``'s
@@ -59,7 +71,7 @@ def get_real_weather(lat: float, lon: float) -> str:
     try:
         response = requests.get(
             OPENWEATHER_URL,
-            params={"lat": lat, "lon": lon, "appid": OPENWEATHER_API_KEY},
+            params={"lat": lat, "lon": lon, "units": "metric", "appid": OPENWEATHER_API_KEY},
             timeout=WEATHER_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
@@ -83,7 +95,16 @@ def get_real_weather(lat: float, lon: float) -> str:
     if not description:
         raise WeatherLookupError("OpenWeatherMap response had no weather description.")
 
-    return str(description)
+    main = payload.get("main") or {}
+    wind = payload.get("wind") or {}
+
+    return {
+        "description": str(description),
+        "temperature_c": _number(main.get("temp"), float),
+        "humidity_pct": _number(main.get("humidity"), int),
+        # OpenWeatherMap reports wind in m/s; the dashboard speaks km/h.
+        "wind_kph": _number(wind.get("speed"), float, scale=3.6),
+    }
 
 def calculate_severity(detections: list[dict], image_width: int = 1920, image_height: int = 1080) -> dict:
     """Takes the YOLO output and calculates severity based on bounding box size."""

@@ -30,7 +30,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -49,7 +49,7 @@ from integration import (  # noqa: E402
     get_weather_mock,
 )
 from rules import get_fallback_risk  # noqa: E402
-from vision.detect import IMAGE_SUFFIXES, detect_cracks  # noqa: E402
+from vision.detect import CONFIDENCE_THRESHOLD, IMAGE_SUFFIXES, MODEL_PATH, detect_cracks  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -57,15 +57,11 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
-# The dashboard has no structure picker yet, so every upload is treated as a
-# road bridge. Turn this into a form field once the UI sends one.
-STRUCTURE_TYPE = "Road Bridge"
-
-# The dashboard sends no coordinates either, so the live weather is looked up for
-# the bridge in the demo footage (the Forth Bridge). Change these two numbers to
-# move the weather lookup somewhere else.
-WEATHER_LAT = 56.0004
-WEATHER_LON = -3.3884
+# Fallbacks for the structure form. The dashboard sends its own values; these
+# only apply when a client posts a bare file.
+DEFAULT_STRUCTURE_TYPE = "Road Bridge"
+DEFAULT_LAT = 56.0004
+DEFAULT_LON = -3.3884
 
 # OpenCV works in BGR: pure red boxes, white labels sitting on them.
 BOX_COLOR = (0, 0, 255)
@@ -73,26 +69,117 @@ LABEL_COLOR = (255, 255, 255)
 JPEG_QUALITY = 92
 
 # Every analysis this process has run, oldest first. It lives in memory, so a
-# restart starts an empty ledger; move it to a database once scans need to
-# outlive the server.
+# restart starts an empty ledger; the dashboard keeps its own history in Supabase.
 scan_history: list[dict[str, str]] = []
 
 # The four levels the model is expected to answer with.
 KNOWN_PRIORITIES = {"low", "medium", "high", "urgent"}
+
+# The verdict here is produced by the rule book, never by the Adaption model,
+# and the dashboard prints this string next to the result.
+RULES_ENGINE = "Rules engine"
+
+# A 0-100 dial has to agree with the level the rules picked, so each level owns
+# a band and the severity only moves the score inside that band.
+PRIORITY_BANDS = {"low": (8, 30), "medium": (31, 55), "high": (56, 79), "urgent": (80, 99)}
 
 PRIORITY_PATTERN = re.compile(r"priority\s*[:\-]\s*([A-Za-z]+)", re.IGNORECASE)
 REASON_PATTERN = re.compile(r"reason\s*[:\-]\s*(.+?)(?=\s*action\s*[:\-]|$)", re.IGNORECASE | re.DOTALL)
 ACTION_PATTERN = re.compile(r"action\s*[:\-]\s*(.+?)(?=\s*priority\s*[:\-]|$)", re.IGNORECASE | re.DOTALL)
 
 
+class Detection(BaseModel):
+    """One box the model drew, in original-image pixels."""
+
+    bbox: list[float]
+    confidence: float
+    class_name: str
+
+
+class Severity(BaseModel):
+    """How many cracks fell into each size bucket."""
+
+    severe: int
+    moderate: int
+    minor: int
+
+
+class Weather(BaseModel):
+    """Current conditions at the site.
+
+    ``source`` is ``"live"`` for an OpenWeatherMap reading and ``"mock"`` when
+    the lookup failed and the fallback sentence was used instead.
+    """
+
+    description: str
+    temperature_c: float | None = None
+    humidity_pct: int | None = None
+    wind_kph: float | None = None
+    source: str
+
+
+class Structure(BaseModel):
+    """The asset the frame belongs to, as entered in the dashboard form."""
+
+    name: str
+    type: str
+    location: str
+    latitude: float | None = None
+    longitude: float | None = None
+
+
 class AnalyzeResponse(BaseModel):
     """What ``POST /analyze`` hands back to the dashboard."""
 
+    scan_id: str
+    timestamp: str
     annotated_image_url: str
     priority: str
+    risk_score: int
+    engine: str
     reason: str
     action: str
-    weather: str
+    crack_count: int
+    severity: Severity
+    detections: list[Detection]
+    image_width: int
+    image_height: int
+    structure: Structure
+    weather: Weather
+
+
+def risk_score(priority: str, severity: dict[str, int], weather_text: str) -> int:
+    """Place a verdict on the 0-100 dial, inside the band its level owns.
+
+    The rules brain only answers with a level, so the dial has to be derived:
+    the level fixes the band and the crack mix (plus rain) decides where inside
+    it the score lands. That keeps the number and the badge from disagreeing.
+    """
+    low, high = PRIORITY_BANDS.get(priority.strip().lower(), (40, 60))
+
+    pressure = severity["severe"] * 8 + severity["moderate"] * 4 + severity["minor"]
+    if "rain" in weather_text.lower() or "mm" in weather_text.lower():
+        pressure += 10
+
+    position = min(pressure, 40) / 40
+    return round(low + (high - low) * position)
+
+
+def _coordinate(raw: str, limit: float, label: str) -> float | None:
+    """Parse an optional coordinate, rejecting values outside ±``limit``."""
+    raw = raw.strip()
+    if not raw:
+        return None
+
+    try:
+        value = float(raw)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=f"{label} must be a number, got '{raw}'.") from error
+
+    if not -limit <= value <= limit:
+        raise HTTPException(status_code=422, detail=f"{label} must be between -{limit} and {limit}.")
+
+    return value
 
 
 app = FastAPI(title="CrackSight API", description="Structural crack analysis for drone footage.")
@@ -197,23 +284,44 @@ def annotate_image(image_path: Path, detections: list[dict]) -> tuple[Path, int,
     return output_path, width, height
 
 
-def current_weather() -> str:
-    """Live weather at the demo bridge, falling back to the mock when offline.
+def current_weather(lat: float, lon: float) -> dict:
+    """Current conditions at the site, falling back to the mock when offline.
 
     ``get_real_weather`` raises rather than inventing a reading, but the rules
-    brain reads "rain"/"mm" out of this string to decide the water-ingress risk,
-    so a failed lookup still has to yield a usable sentence.
+    brain reads "rain"/"mm" out of the description to decide the water-ingress
+    risk, so a failed lookup still has to yield a usable sentence. The numeric
+    fields are ``None`` in that case, and the dashboard omits them.
     """
     try:
-        return get_real_weather(WEATHER_LAT, WEATHER_LON)
+        return {**get_real_weather(lat, lon), "source": "live"}
     except WeatherLookupError:
-        return get_weather_mock()
+        return {
+            "description": get_weather_mock(),
+            "temperature_c": None,
+            "humidity_pct": None,
+            "wind_kph": None,
+            "source": "mock",
+        }
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    """Cheap liveness probe for the dashboard and for the demo."""
-    return {"status": "ok"}
+def health() -> dict:
+    """Liveness probe plus the facts the dashboard's model panel shows.
+
+    ``metrics`` stays ``None`` until a training run produces real numbers for
+    this checkpoint; the dashboard hides the accuracy row in that case rather
+    than printing a figure nobody measured.
+    """
+    return {
+        "status": "ok",
+        "model": {
+            "name": "YOLOv8",
+            "weights": MODEL_PATH.name,
+            "quadrants": 4,
+            "confidence_threshold": CONFIDENCE_THRESHOLD,
+        },
+        "metrics": None,
+    }
 
 
 @app.get("/scans")
@@ -227,12 +335,23 @@ def scans() -> list[dict[str, str]]:
 
 
 @app.post("/analyze", response_model=AnalyzeResponse)
-def analyze(file: UploadFile = File(...)) -> AnalyzeResponse:
+def analyze(
+    file: UploadFile = File(...),
+    structure_name: str = Form(""),
+    structure_type: str = Form(""),
+    location: str = Form(""),
+    latitude: str = Form(""),
+    longitude: str = Form(""),
+) -> AnalyzeResponse:
     """Run crack detection on an uploaded image and return the risk verdict.
 
     The handler is a plain ``def`` on purpose: detection and drawing are CPU
     bound, so FastAPI runs it in a worker thread instead of stalling the event
     loop for the length of a YOLOv8 pass.
+
+    The structure fields are optional so a bare upload still works; the
+    dashboard sends them from its form, and the coordinates drive the weather
+    lookup for the site rather than a fixed demo location.
     """
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in IMAGE_SUFFIXES:
@@ -241,6 +360,17 @@ def analyze(file: UploadFile = File(...)) -> AnalyzeResponse:
             status_code=400,
             detail=f"Unsupported file type '{suffix or 'unknown'}'. Upload one of: {allowed}",
         )
+
+    lat = _coordinate(latitude, 90, "Latitude")
+    lon = _coordinate(longitude, 180, "Longitude")
+
+    structure = Structure(
+        name=structure_name.strip() or Path(file.filename or "").stem or "Untitled structure",
+        type=structure_type.strip() or DEFAULT_STRUCTURE_TYPE,
+        location=location.strip(),
+        latitude=lat,
+        longitude=lon,
+    )
 
     # The model needs a real path on disk; the suffix is preserved so the temp
     # file keeps its identity for anything that sniffs the format.
@@ -260,22 +390,28 @@ def analyze(file: UploadFile = File(...)) -> AnalyzeResponse:
 
         # Box-area ratios, so the real frame size matters.
         severity = calculate_severity(detections, image_width=width, image_height=height)
-        weather = current_weather()
+        weather = current_weather(
+            lat if lat is not None else DEFAULT_LAT,
+            lon if lon is not None else DEFAULT_LON,
+        )
         assessment = get_fallback_risk(
-            STRUCTURE_TYPE,
+            structure.type,
             severe_count=severity["severe"],
             moderate_count=severity["moderate"],
             minor_count=severity["minor"],
-            weather_text=weather,
+            weather_text=weather["description"],
         )
         fields = parse_assessment(assessment)
+
+        scan_id = f"CS-{uuid.uuid4().hex[:6].upper()}"
+        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
         # Log the verdict for GET /scans. The random id keeps rows distinct
         # without needing a database sequence.
         scan_history.append(
             {
-                "id": f"CS-{uuid.uuid4().hex[:6].upper()}",
-                "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "id": scan_id,
+                "timestamp": timestamp,
                 "priority": fields["priority"],
                 "reason": fields["reason"],
             }
@@ -285,11 +421,21 @@ def analyze(file: UploadFile = File(...)) -> AnalyzeResponse:
         temp_path.unlink(missing_ok=True)
 
     return AnalyzeResponse(
+        scan_id=scan_id,
+        timestamp=timestamp,
         annotated_image_url=f"/static/{annotated_path.name}",
         priority=fields["priority"],
+        risk_score=risk_score(fields["priority"], severity, weather["description"]),
+        engine=RULES_ENGINE,
         reason=fields["reason"],
         action=fields["action"],
-        weather=weather,
+        crack_count=len(detections),
+        severity=Severity(**severity),
+        detections=[Detection(**detection) for detection in detections],
+        image_width=width,
+        image_height=height,
+        structure=structure,
+        weather=Weather(**weather),
     )
 
 
