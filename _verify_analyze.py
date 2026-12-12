@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+import integration  # noqa: E402
 from backend.main import app  # noqa: E402
 
 failures = []
@@ -45,6 +46,29 @@ with TestClient(app) as client:
                 "longitude": "-3.3884",
             },
         )
+
+    # Offline: with OpenWeatherMap unreachable, the same post must still be 200
+    # and fall back to the mock reading rather than 500-ing on the weather lookup.
+    def unreachable(*args, **kwargs):
+        raise integration.requests.ConnectionError("network is down")
+
+    original_get = integration.requests.get
+    integration.requests.get = unreachable
+    try:
+        with open("test.jpg", "rb") as handle:
+            offline = client.post(
+                "/analyze",
+                files={"file": ("test.jpg", handle, "image/jpeg")},
+                data={"structure_name": "Offline check", "structure_type": "Road Bridge"},
+            )
+    finally:
+        integration.requests.get = original_get
+
+    check("offline /analyze is 200", offline.status_code == 200, offline.text[:400])
+    offline_weather = (offline.json() if offline.status_code == 200 else {}).get("weather") or {}
+    check("offline weather is a dict", isinstance(offline_weather, dict), type(offline_weather).__name__)
+    check("offline weather falls back to mock", offline_weather.get("source") == "mock", offline_weather)
+    check("offline weather still has a description", bool(offline_weather.get("description")), offline_weather.get("description"))
 
 check("/analyze is 200", response.status_code == 200, response.text[:400])
 

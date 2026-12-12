@@ -287,6 +287,9 @@ def annotate_image(image_path: Path, detections: list[dict]) -> tuple[Path, int,
 
 WEATHER_NUMERIC_FIELDS = ("temperature_c", "humidity_pct", "wind_kph")
 
+# A reading either came from OpenWeatherMap or from the offline stand-in.
+WEATHER_SOURCES = {"live", "mock"}
+
 
 def _normalise_weather(reading: object) -> dict:
     """Coerce a weather lookup result into the shape ``Weather`` expects.
@@ -304,28 +307,35 @@ def _normalise_weather(reading: object) -> dict:
     if isinstance(reading, str):
         description = reading.strip()
         numbers: dict[str, object] = {field: None for field in WEATHER_NUMERIC_FIELDS}
+        source = "live"
     elif isinstance(reading, Mapping):
         description = str(reading.get("description") or "").strip()
         numbers = {field: reading.get(field) for field in WEATHER_NUMERIC_FIELDS}
+        source = str(reading.get("source") or "live").strip().lower()
+        if source not in WEATHER_SOURCES:
+            source = "live"
     else:
         raise WeatherLookupError(f"The weather lookup returned {type(reading).__name__}, not a reading.")
 
     if not description:
         raise WeatherLookupError("The weather lookup returned no description.")
 
-    return {"description": description, **numbers}
+    return {"description": description, **numbers, "source": source}
 
 
 def current_weather(lat: float, lon: float) -> dict:
-    """Current conditions at the site, falling back to the mock when offline.
+    """Current conditions at the site, always shaped like a ``Weather`` record.
 
-    ``get_real_weather`` raises rather than inventing a reading, but the rules
-    brain reads "rain"/"mm" out of the description to decide the water-ingress
-    risk, so a failed lookup still has to yield a usable sentence. The numeric
-    fields are ``None`` in that case, and the dashboard omits them.
+    ``get_real_weather`` answers with a dict and never raises, so this normally
+    hands its reading straight back. The fallback below is the safety net for a
+    lookup that still signals failure by raising — an older build of the module,
+    or a test double — because the rules brain reads "rain"/"mm" out of the
+    description to decide the water-ingress risk and a failed lookup still has to
+    yield a usable sentence. The numeric fields are ``None`` in that case, and
+    the dashboard omits them.
     """
     try:
-        return {**_normalise_weather(get_real_weather(lat, lon)), "source": "live"}
+        return _normalise_weather(get_real_weather(lat, lon))
     except WeatherLookupError:
         return {
             "description": get_weather_mock(),

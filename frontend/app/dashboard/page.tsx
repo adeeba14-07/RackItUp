@@ -12,6 +12,7 @@ import {
   MapPin,
   ScanLine,
   ShieldAlert,
+  Sparkles,
   Thermometer,
   UploadCloud,
   Wind,
@@ -864,6 +865,26 @@ export default function DashboardPage() {
       ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
       : "border-white/15 bg-white/5 text-slate-300";
 
+  /**
+   * The bucket holding the most cracks — what the advanced model is told about.
+   * `reduce` without a seed starts at "severe", so ties hand over the worse of
+   * the two buckets rather than understating the damage.
+   */
+  const severityKey = result
+    ? (["severe", "moderate", "minor"] as const).reduce((worst, key) =>
+        result.severity[key] > result.severity[worst] ? key : worst,
+      )
+    : null;
+
+  /** The advanced screen reads these two back off its own query string. */
+  const adaptionHref = (() => {
+    const query = new URLSearchParams();
+    if (severityKey) query.set("severity", severityKey);
+    if (result) query.set("weather", result.weather.description);
+    const search = query.toString();
+    return search ? `/dashboard/adaption?${search}` : "/dashboard/adaption";
+  })();
+
   return (
     <>
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 px-4 py-5 sm:px-6 lg:px-8">
@@ -923,19 +944,29 @@ export default function DashboardPage() {
             )}
           </p>
 
-          <button
-            type="button"
-            onClick={handleAnalyze}
-            disabled={!scan || analyzing}
-            className="inline-flex items-center gap-2 rounded-full border border-cyan-300/40 bg-gradient-to-r from-cyan-400 to-sky-500 px-6 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_12px_40px_-14px_rgba(34,211,238,0.9)] transition hover:brightness-110 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070c] focus-visible:outline-none disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-white/5 disabled:bg-none disabled:text-slate-500 disabled:shadow-none"
-          >
-            {analyzing ? (
-              <Loader2 aria-hidden className="size-4 animate-spin" />
-            ) : (
-              <ScanLine aria-hidden className="size-4" />
-            )}
-            {analyzing ? "Analyzing…" : "Analyze frame"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={adaptionHref}
+              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-cyan-300/40 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070c] focus-visible:outline-none"
+            >
+              <Sparkles aria-hidden className="size-4 text-cyan-300" />
+              Run Advanced AI Analysis
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleAnalyze}
+              disabled={!scan || analyzing}
+              className="inline-flex items-center gap-2 rounded-full border border-cyan-300/40 bg-gradient-to-r from-cyan-400 to-sky-500 px-6 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_12px_40px_-14px_rgba(34,211,238,0.9)] transition hover:brightness-110 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070c] focus-visible:outline-none disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-white/5 disabled:bg-none disabled:text-slate-500 disabled:shadow-none"
+            >
+              {analyzing ? (
+                <Loader2 aria-hidden className="size-4 animate-spin" />
+              ) : (
+                <ScanLine aria-hidden className="size-4" />
+              )}
+              {analyzing ? "Analyzing…" : "Analyze frame"}
+            </button>
+          </div>
         </div>
 
         {error ? (
