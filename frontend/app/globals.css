@@ -73,3 +73,24 @@ body {
     animation: none;
   }
 }
+
+/* The mobile drawer slides in from the left while its backdrop fades up. Both
+   are used through `motion-safe:`, so a reduced-motion preference opens the
+   drawer instantly instead of animating it. */
+@keyframes cs-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes cs-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

@@ -23,8 +23,11 @@ from ultralytics import YOLO
 # The weights sit beside this script, so it works no matter where it is run from.
 MODEL_PATH = Path(__file__).resolve().parent / "best.pt"
 
-# Detections below this confidence are dropped.
-CONFIDENCE_THRESHOLD = 0.1
+# Detections below this confidence are dropped. The model was trained on
+# close-ups, so a low bar makes it guess on wide shots — boxes over sky, water
+# and railings — and those phantom cracks swing the severity buckets. 0.35 keeps
+# the boxes the model is actually sure about.
+CONFIDENCE_THRESHOLD = 0.35
 
 # Each quadrant covers half the image plus this much shared overlap, so a crack
 # lying on a quadrant border is still fully inside at least one crop.

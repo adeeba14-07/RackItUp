@@ -1,7 +1,11 @@
+import logging
 import os
+from pathlib import Path
 
 import requests
 from adaption import Adaption
+
+logger = logging.getLogger("cracksight.weather")
 
 _client = None  # Built on first use by _get_client().
 
@@ -22,10 +26,64 @@ def get_weather_mock():
     return "140mm rain last week, coastal, high traffic"
 
 
-# OpenWeatherMap current conditions. The key lives only in the environment, so it
-# is never committed; without it the live lookup is skipped and the mock is used.
+# OpenWeatherMap current conditions. The key is never committed: it comes from the
+# environment, or from one of the .env files that load_env_files() reads below.
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
-OPENWEATHER_API_KEY = os.environ.get("OPENWEATHER_API_KEY")
+ENV_FILE_HINT = ".env, .env.local or frontend/.env.local"
+
+# Where the backend looks for settings the shell did not provide. The dashboard
+# keeps its secrets in frontend/.env.local, so the API reads that file too rather
+# than the same key having to be configured twice.
+ENV_FILES = (
+    Path(__file__).resolve().parent / ".env",
+    Path(__file__).resolve().parent / ".env.local",
+    Path(__file__).resolve().parent / "frontend" / ".env.local",
+)
+
+
+def load_env_files() -> list[str]:
+    """Fill ``os.environ`` from the project's .env files, never overriding it.
+
+    A value already present in the real environment always wins, so exporting
+    ``OPENWEATHER_API_KEY`` in the shell still beats whatever a file holds.
+
+    Returns:
+        The names of the keys that were loaded, for logging. Values are never
+        returned, logged or echoed anywhere.
+    """
+    loaded: list[str] = []
+    for path in ENV_FILES:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            if not key or key in os.environ:
+                continue
+            os.environ[key] = value.strip().strip('"').strip("'")
+            loaded.append(key)
+    return loaded
+
+
+# Runs at import, so the key is available however the server was started —
+# including a bare `uvicorn backend.main:app` from a shell with nothing exported.
+LOADED_ENV_KEYS = load_env_files()
+
+
+def openweather_api_key() -> str:
+    """The OpenWeatherMap key, read at call time instead of cached at import.
+
+    A module-level constant froze whatever the environment held when the module
+    was first imported. Setting the key afterwards, or restarting uvicorn from a
+    shell that had not exported it, therefore kept the live lookup switched off
+    with no visible reason. Reading it per call removes that whole trap.
+    """
+    return (os.environ.get("OPENWEATHER_API_KEY") or "").strip()
 
 # A stalled weather call must not hold up the whole /analyze response.
 WEATHER_TIMEOUT_SECONDS = 8
@@ -43,6 +101,35 @@ def _number(value, cast, scale: float = 1.0):
         return cast(float(value) * scale)
     except (TypeError, ValueError):
         return None
+
+
+def _redact(text: str) -> str:
+    """Remove the API key from a message before it reaches a log or a user.
+
+    ``requests`` builds its exception text out of the request URL, and that URL
+    carries ``appid=<key>``, so printing the raw text would print the secret.
+    """
+    key = openweather_api_key()
+    return text.replace(key, "***") if key else text
+
+
+def _api_error_detail(response) -> str:
+    """OpenWeatherMap's own explanation for a refused call.
+
+    A rejected key answers ``{"cod": 401, "message": "Invalid API key..."}``,
+    which names the real problem; the status code alone does not.
+    """
+    if response is None:
+        return "no response"
+    try:
+        payload = response.json()
+    except ValueError:
+        body = (response.text or "").strip()
+        return _redact(body)[:200] if body else "no response body"
+    if isinstance(payload, dict) and payload.get("message"):
+        code = payload.get("cod")
+        return f"{payload['message']}" + (f" (cod {code})" if code is not None else "")
+    return _redact(str(payload))[:200]
 
 
 def fallback_weather() -> dict:
@@ -73,27 +160,33 @@ def _fetch_weather(lat: float, lon: float) -> dict:
         WeatherLookupError: The API was unreachable, rejected the key, timed
             out, or answered without a usable description.
     """
-    if not OPENWEATHER_API_KEY:
-        raise WeatherLookupError("OPENWEATHER_API_KEY is not set, so live weather is unavailable.")
+    key = openweather_api_key()
+    if not key:
+        raise WeatherLookupError(
+            f"OPENWEATHER_API_KEY is not set: nothing in the environment and nothing in {ENV_FILE_HINT}."
+        )
 
     try:
         response = requests.get(
             OPENWEATHER_URL,
-            params={"lat": lat, "lon": lon, "units": "metric", "appid": OPENWEATHER_API_KEY},
+            params={"lat": lat, "lon": lon, "units": "metric", "appid": key},
             timeout=WEATHER_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         payload = response.json()
     except requests.HTTPError as error:
-        # The HTTPError message embeds the full URL, key included, so only the
-        # status code is carried into the exception.
+        # requests puts the whole URL - key included - in its own message, so the
+        # explanation is taken from OpenWeatherMap's error body instead.
         status = error.response.status_code if error.response is not None else "unknown"
-        raise WeatherLookupError(f"OpenWeatherMap rejected the request (HTTP {status}).") from error
+        raise WeatherLookupError(
+            f"OpenWeatherMap rejected the request (HTTP {status}): {_api_error_detail(error.response)}"
+        ) from error
     except requests.RequestException as error:
-        # Timeouts and connection errors: report the type, never the URL.
-        raise WeatherLookupError(f"OpenWeatherMap could not be reached: {type(error).__name__}.") from error
+        # Timeouts, DNS and refused connections: the text names the real cause,
+        # with the key stripped back out of the URL it embeds.
+        raise WeatherLookupError(f"OpenWeatherMap could not be reached: {_redact(str(error))}") from error
     except ValueError as error:  # requests' JSON decode errors are ValueErrors
-        raise WeatherLookupError("OpenWeatherMap returned a non-JSON response.") from error
+        raise WeatherLookupError(f"OpenWeatherMap returned a non-JSON response: {error}") from error
 
     if not isinstance(payload, dict):
         raise WeatherLookupError("OpenWeatherMap returned an unexpected payload.")
@@ -131,8 +224,80 @@ def get_real_weather(lat: float, lon: float) -> dict:
     """
     try:
         return _fetch_weather(lat, lon)
-    except WeatherLookupError:
+    except WeatherLookupError as error:
+        # Log the exact reason instead of falling back silently. A mock reading
+        # differs from a live one only in `source`, so a quiet fallback is what
+        # made "why is the weather still fake?" hard to answer.
+        logger.error("Live weather failed at %s,%s - %s (serving the mock reading)", lat, lon, error)
         return fallback_weather()
+
+
+# Open-Meteo's geocoder turns the place name the inspector typed into the
+# coordinates the weather lookup needs. It takes no API key, and it is kept
+# separate from the weather call so "no such place" and "service is down" stay
+# distinguishable.
+GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+GEOCODE_TIMEOUT_SECONDS = 8
+
+
+class GeocodeLookupError(RuntimeError):
+    """Raised when a place name could not be turned into coordinates."""
+
+
+def geocode_location(place: str) -> dict | None:
+    """Resolve a place name to coordinates using Open-Meteo's geocoder.
+
+    Returns:
+        ``{"name", "country", "latitude", "longitude"}`` for the best match, or
+        ``None`` when the geocoder knows no such place. "Nothing matched" is not
+        an error: it means the caller should ask the user to fix the name.
+
+    Raises:
+        GeocodeLookupError: The geocoder was unreachable, timed out, or answered
+            with something unusable.
+    """
+    place = place.strip()
+    if not place:
+        return None
+
+    try:
+        response = requests.get(
+            GEOCODE_URL,
+            params={"name": place, "count": 1, "language": "en", "format": "json"},
+            timeout=GEOCODE_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except requests.HTTPError as error:
+        status = error.response.status_code if error.response is not None else "unknown"
+        raise GeocodeLookupError(f"The geocoder rejected the request (HTTP {status}).") from error
+    except requests.RequestException as error:
+        raise GeocodeLookupError(f"The geocoder could not be reached: {type(error).__name__}.") from error
+    except ValueError as error:  # requests' JSON decode errors are ValueErrors
+        raise GeocodeLookupError("The geocoder returned a non-JSON response.") from error
+
+    if not isinstance(payload, dict):
+        raise GeocodeLookupError("The geocoder returned an unexpected payload.")
+
+    # Open-Meteo omits "results" altogether when nothing matches.
+    results = payload.get("results") or []
+    if not results or not isinstance(results[0], dict):
+        return None
+
+    best = results[0]
+    try:
+        latitude = float(best["latitude"])
+        longitude = float(best["longitude"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise GeocodeLookupError("The geocoder returned a match without coordinates.") from error
+
+    return {
+        "name": str(best.get("name") or place),
+        "country": str(best.get("country") or ""),
+        "latitude": latitude,
+        "longitude": longitude,
+    }
+
 
 def calculate_severity(detections: list[dict], image_width: int = 1920, image_height: int = 1080) -> dict:
     """Takes the YOLO output and calculates severity based on bounding box size."""

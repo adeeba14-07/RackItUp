@@ -6,6 +6,9 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "rea
 import { motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
+  Aperture,
+  Camera,
+  CheckCircle2,
   CloudRain,
   Droplets,
   Loader2,
@@ -15,8 +18,10 @@ import {
   Sparkles,
   Thermometer,
   UploadCloud,
+  VideoOff,
   Wind,
   Wrench,
+  X,
 } from "lucide-react";
 
 import RiskGauge, { RISK_STYLES, type Priority } from "@/components/RiskGauge";
@@ -54,16 +59,12 @@ type StructureForm = {
   name: string;
   type: string;
   location: string;
-  latitude: string;
-  longitude: string;
 };
 
 const EMPTY_FORM: StructureForm = {
   name: "",
   type: STRUCTURE_TYPES[0],
   location: "",
-  latitude: "",
-  longitude: "",
 };
 
 /** A dropped file plus the pixel size the browser reported for it. */
@@ -101,6 +102,40 @@ function formatStamp(timestamp: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/** Where the "Run Advanced AI Analysis" button sends the browser. */
+const ADAPTION_APP_URL = "https://cracksight.adaptionlabs.app/";
+
+/**
+ * The Adaption form asks for the structure's age and has no field for it on our
+ * side, so every handoff carries this fixed value.
+ */
+const ADAPTION_STRUCTURE_AGE = 47;
+
+/**
+ * The paragraph the Adaption form is meant to receive, matching its fields:
+ * "Structure Identity: North girder, span 7. Structure Type: Road Bridge.
+ *  Age: 47. Crack Severity: 5 Severe cracks. Environmental Conditions: light rain."
+ *
+ * `dominant` is the bucket holding the most cracks and names the severity; the
+ * count is the total across all three buckets.
+ */
+function scanSummary(result: AnalysisResult, dominant: keyof AnalysisResult["severity"] | null) {
+  const severity =
+    result.crack_count === 0 || !dominant
+      ? "no cracks detected"
+      : `${result.crack_count} ${dominant[0].toUpperCase()}${dominant.slice(1)} crack${
+          result.crack_count === 1 ? "" : "s"
+        }`;
+
+  return (
+    `Structure Identity: ${result.structure.name}. ` +
+    `Structure Type: ${result.structure.type}. ` +
+    `Age: ${ADAPTION_STRUCTURE_AGE}. ` +
+    `Crack Severity: ${severity}. ` +
+    `Environmental Conditions: ${result.weather.description}.`
+  );
 }
 
 const INPUT_CLASS =
@@ -182,7 +217,11 @@ function StructureFormFields({
         </Field>
 
         <div className="sm:col-span-2">
-          <Field id="structure-location" label="Location">
+          <Field
+            id="structure-location"
+            label="Location"
+            hint="City or site name — CrackSight looks up the weather here."
+          >
             <input
               id="structure-location"
               name="structure-location"
@@ -195,38 +234,6 @@ function StructureFormFields({
             />
           </Field>
         </div>
-
-        <Field id="latitude" label="Latitude" hint="Optional — drives the weather lookup.">
-          <input
-            id="latitude"
-            name="latitude"
-            type="number"
-            step="any"
-            min={-90}
-            max={90}
-            value={value.latitude}
-            onChange={(event) => set({ latitude: event.target.value })}
-            disabled={disabled}
-            placeholder="56.0004"
-            className={INPUT_CLASS}
-          />
-        </Field>
-
-        <Field id="longitude" label="Longitude" hint="Optional — drives the weather lookup.">
-          <input
-            id="longitude"
-            name="longitude"
-            type="number"
-            step="any"
-            min={-180}
-            max={180}
-            value={value.longitude}
-            onChange={(event) => set({ longitude: event.target.value })}
-            disabled={disabled}
-            placeholder="-3.3884"
-            className={INPUT_CLASS}
-          />
-        </Field>
       </div>
     </div>
   );
@@ -310,6 +317,183 @@ function UploadZone({
         </span>
       )}
     </label>
+  );
+}
+
+/**
+ * Live camera capture.
+ *
+ * Opens the webcam, shows the feed, and turns the current frame into a `File` so
+ * it travels the same path as an uploaded image — `onCapture` is the page's
+ * `handleFile`, so the preview, the dimensions probe and the analysis are shared.
+ */
+function CameraCapture({
+  onCapture,
+  disabled,
+}: {
+  onCapture: (file: File) => void;
+  disabled: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [live, setLive] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+
+  function stopCamera() {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setLive(false);
+  }
+
+  // A stream left running keeps the camera light on after the page is gone.
+  useEffect(
+    () => () => {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    },
+    [],
+  );
+
+  async function startCamera() {
+    if (starting || live) return;
+    setCameraError(null);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError(
+        "This browser exposes no camera on this page. The camera needs HTTPS or localhost — a plain http:// address blocks it.",
+      );
+      return;
+    }
+
+    setStarting(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setLive(true);
+      await videoRef.current?.play().catch(() => {});
+    } catch (cause) {
+      const name = (cause as Error)?.name ?? "";
+      setCameraError(
+        name === "NotAllowedError"
+          ? "Camera permission was refused. Allow it in this site's browser settings, then try again."
+          : name === "NotFoundError"
+            ? "No camera was found on this device."
+            : `Could not start the camera: ${(cause as Error)?.message || name}`,
+      );
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function captureFrame() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError("The camera has not produced a frame yet. Give it a moment, then capture.");
+      return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setCameraError("This browser could not draw the frame to a canvas.");
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.92),
+    );
+    if (!blob) {
+      setCameraError("The captured frame could not be encoded as a JPEG.");
+      return;
+    }
+
+    setCameraError(null);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    onCapture(new File([blob], `camera-${stamp}.jpg`, { type: "image/jpeg" }));
+  }
+
+  return (
+    <div className="rounded-2xl border border-white/15 bg-white/[0.04] p-5 backdrop-blur-lg">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-[11px] font-medium tracking-[0.18em] text-slate-400 uppercase">
+            Live camera
+          </h2>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+            No photo to hand? Point a webcam at the structure and capture the frame
+            instead of uploading one.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={startCamera}
+            disabled={disabled || starting || live}
+            className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-cyan-300/40 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070c] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {starting ? (
+              <Loader2 aria-hidden className="size-4 animate-spin text-cyan-300" />
+            ) : (
+              <Camera aria-hidden className="size-4 text-cyan-300" />
+            )}
+            {starting ? "Starting…" : live ? "Camera on" : "Use Live Camera"}
+          </button>
+
+          {live ? (
+            <button
+              type="button"
+              onClick={stopCamera}
+              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-4 py-2.5 text-sm font-medium text-slate-300 transition hover:border-red-400/40 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
+            >
+              <VideoOff aria-hidden className="size-4" />
+              Stop camera
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {cameraError ? (
+        <p
+          role="alert"
+          className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-xs leading-relaxed text-red-200"
+        >
+          {cameraError}
+        </p>
+      ) : null}
+
+      {/* Kept mounted while hidden so the stream always has an element to attach to. */}
+      <div className={live ? "mt-4" : "hidden"}>
+        <div className="relative overflow-hidden rounded-xl border border-white/10 bg-black">
+          <video
+            ref={videoRef}
+            autoPlay
+            muted
+            playsInline
+            className="block h-auto w-full"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={captureFrame}
+          disabled={disabled}
+          className="mt-3 inline-flex items-center gap-2 rounded-full border border-cyan-300/40 bg-gradient-to-r from-cyan-400 to-sky-500 px-5 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_12px_40px_-14px_rgba(34,211,238,0.9)] transition hover:brightness-110 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-white/5 disabled:bg-none disabled:text-slate-500 disabled:shadow-none"
+        >
+          <Aperture aria-hidden className="size-4" />
+          Capture Frame
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -623,7 +807,7 @@ function RiskPanel({ result }: { result: AnalysisResult | null }) {
       variants={item}
       className="rounded-2xl border border-white/20 bg-white/10 p-5 backdrop-blur-lg"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[11px] font-medium tracking-[0.18em] text-slate-400 uppercase">
           Risk assessment
         </h2>
@@ -633,10 +817,10 @@ function RiskPanel({ result }: { result: AnalysisResult | null }) {
         </span>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">
+      <div className="mt-3 flex flex-col items-center gap-y-5 sm:flex-row sm:flex-wrap sm:justify-center sm:gap-x-6">
         <RiskGauge priority={priority} score={result.risk_score} size={190} />
 
-        <dl className="min-w-36 flex-1 space-y-3 text-xs">
+        <dl className="w-full min-w-0 space-y-3 text-xs sm:min-w-36 sm:flex-1">
           <div>
             <dt className="text-slate-500">Priority</dt>
             <dd className="mt-1">
@@ -707,6 +891,7 @@ export default function DashboardPage() {
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [historyNote, setHistoryNote] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ tone: "ok" | "warn"; message: string } | null>(null);
   const objectUrl = useRef<string | null>(null);
 
   // Object URLs must be revoked or the dropped file is held in memory forever.
@@ -716,6 +901,13 @@ export default function DashboardPage() {
     },
     [],
   );
+
+  // The toast is a nudge, not a record: it clears itself.
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   function handleFile(next: File | null) {
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
@@ -750,19 +942,6 @@ export default function DashboardPage() {
   function validationError(): string | null {
     if (!scan) return "Drop a frame to inspect first.";
     if (!form.name.trim()) return "Give the structure a name before running an analysis.";
-
-    const hasLat = form.latitude.trim() !== "";
-    const hasLon = form.longitude.trim() !== "";
-    if (hasLat !== hasLon) return "Enter both latitude and longitude, or neither.";
-
-    if (hasLat && hasLon) {
-      const lat = Number(form.latitude);
-      const lon = Number(form.longitude);
-      if (!Number.isFinite(lat) || lat < -90 || lat > 90)
-        return "Latitude must be between -90 and 90.";
-      if (!Number.isFinite(lon) || lon < -180 || lon > 180)
-        return "Longitude must be between -180 and 180.";
-    }
 
     return null;
   }
@@ -832,8 +1011,6 @@ export default function DashboardPage() {
     body.append("structure_name", form.name.trim());
     body.append("structure_type", form.type);
     body.append("location", form.location.trim());
-    body.append("latitude", form.latitude.trim());
-    body.append("longitude", form.longitude.trim());
 
     try {
       const response = await fetch(`${API_BASE}/analyze`, { method: "POST", body });
@@ -876,14 +1053,32 @@ export default function DashboardPage() {
       )
     : null;
 
-  /** The advanced screen reads these two back off its own query string. */
-  const adaptionHref = (() => {
-    const query = new URLSearchParams();
-    if (severityKey) query.set("severity", severityKey);
-    if (result) query.set("weather", result.weather.description);
-    const search = query.toString();
-    return search ? `/dashboard/adaption?${search}` : "/dashboard/adaption";
-  })();
+  /**
+   * Hand this scan to the advanced model: copy the summary, then open Adaption.
+   *
+   * The clipboard write is *started* first, while the page still has focus, and
+   * the tab opens straight after, still inside the click. Awaiting the write
+   * before `window.open` would drop the user gesture and the browser would treat
+   * the tab as a popup; opening first would move focus off the document and the
+   * copy could be refused.
+   */
+  async function handleAdvancedAnalysis() {
+    if (!result) return;
+
+    const copied = navigator.clipboard?.writeText(scanSummary(result, severityKey));
+    window.open(ADAPTION_APP_URL, "_blank", "noopener,noreferrer");
+
+    try {
+      if (!copied) throw new Error("This browser exposes no clipboard API.");
+      await copied;
+      setToast({ tone: "ok", message: "Scan data copied! Paste it into the Adaption form." });
+    } catch {
+      setToast({
+        tone: "warn",
+        message: "Could not copy the scan data. Paste it into the Adaption form by hand.",
+      });
+    }
+  }
 
   return (
     <>
@@ -925,10 +1120,11 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <main className="relative z-10 w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+      <main className="relative z-10 mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
         <div className="grid gap-4">
           <StructureFormFields value={form} onChange={setForm} disabled={analyzing} />
           <UploadZone file={scan?.file ?? null} onFile={handleFile} disabled={analyzing} />
+          <CameraCapture onCapture={handleFile} disabled={analyzing} />
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -945,13 +1141,20 @@ export default function DashboardPage() {
           </p>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href={adaptionHref}
-              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-cyan-300/40 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070c] focus-visible:outline-none"
+            <button
+              type="button"
+              onClick={handleAdvancedAnalysis}
+              disabled={!result}
+              title={
+                result
+                  ? "Copies this scan's summary and opens the Adaption form"
+                  : "Run an analysis first — there is no scan data to copy yet"
+              }
+              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-cyan-300/40 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070c] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Sparkles aria-hidden className="size-4 text-cyan-300" />
               Run Advanced AI Analysis
-            </Link>
+            </button>
 
             <button
               type="button"
@@ -991,7 +1194,7 @@ export default function DashboardPage() {
           variants={panel}
           initial="hidden"
           animate="show"
-          className="mt-6 grid gap-5 lg:grid-cols-2"
+          className="mt-6 grid gap-5 xl:grid-cols-2"
         >
           {/* Left: the frame that was inspected, boxed once the API answers */}
           <motion.div variants={item} className="min-w-0">
@@ -1014,6 +1217,32 @@ export default function DashboardPage() {
           </div>
         </motion.section>
       </main>
+
+      {toast ? (
+        <div
+          role={toast.tone === "ok" ? "status" : "alert"}
+          className={`fixed inset-x-4 bottom-6 z-50 mx-auto flex max-w-md items-start gap-3 rounded-2xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-xl ${
+            toast.tone === "ok"
+              ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-100"
+              : "border-amber-400/30 bg-amber-500/15 text-amber-100"
+          }`}
+        >
+          {toast.tone === "ok" ? (
+            <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0 text-emerald-300" />
+          ) : (
+            <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-300" />
+          )}
+          <p className="flex-1 leading-relaxed">{toast.message}</p>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="-mr-1 grid size-6 shrink-0 place-items-center rounded-md opacity-70 transition-opacity hover:opacity-100"
+          >
+            <X aria-hidden className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
     </>
   );
 }

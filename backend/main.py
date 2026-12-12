@@ -20,6 +20,7 @@ returns to the dashboard's Inspections table.
 
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 import sys
@@ -44,13 +45,17 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from integration import (  # noqa: E402
+    GeocodeLookupError,
     WeatherLookupError,
     calculate_severity,
+    geocode_location,
     get_real_weather,
     get_weather_mock,
 )
 from rules import get_fallback_risk  # noqa: E402
 from vision.detect import CONFIDENCE_THRESHOLD, IMAGE_SUFFIXES, MODEL_PATH, detect_cracks  # noqa: E402
+
+logger = logging.getLogger("cracksight.api")
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -181,6 +186,45 @@ def _coordinate(raw: str, limit: float, label: str) -> float | None:
         raise HTTPException(status_code=422, detail=f"{label} must be between -{limit} and {limit}.")
 
     return value
+
+
+def resolve_coordinates(
+    location: str, latitude: float | None, longitude: float | None
+) -> tuple[float | None, float | None]:
+    """Work out the coordinates the weather lookup should use.
+
+    The dashboard only sends a place name, so it is geocoded here. Explicit
+    coordinates still win when a client posts them, which keeps scripted callers
+    working.
+
+    Raises:
+        HTTPException: 422 when the place name cannot be found, because silently
+            borrowing the default site's weather would misreport the verdict.
+    """
+    if (latitude is None) != (longitude is None):
+        raise HTTPException(status_code=422, detail="Send both latitude and longitude, or neither.")
+
+    if latitude is not None and longitude is not None:
+        return latitude, longitude
+
+    place = location.strip()
+    if not place:
+        return None, None
+
+    try:
+        match = geocode_location(place)
+    except GeocodeLookupError:
+        # The geocoder is a third party: an outage must not fail a scan that has
+        # nothing wrong with it, so the weather falls back to the default site.
+        return None, None
+
+    if match is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Could not find '{place}' on the map. Check the location name, or leave it blank.",
+        )
+
+    return match["latitude"], match["longitude"]
 
 
 app = FastAPI(title="CrackSight API", description="Structural crack analysis for drone footage.")
@@ -336,7 +380,10 @@ def current_weather(lat: float, lon: float) -> dict:
     """
     try:
         return _normalise_weather(get_real_weather(lat, lon))
-    except WeatherLookupError:
+    except WeatherLookupError as error:
+        # Say why, every time. Without this line a mock reading reaches the
+        # dashboard with nothing in the server log to explain it.
+        logger.warning("Serving mock weather for %s,%s: %s", lat, lon, error)
         return {
             "description": get_weather_mock(),
             "temperature_c": None,
@@ -391,9 +438,11 @@ def analyze(
     bound, so FastAPI runs it in a worker thread instead of stalling the event
     loop for the length of a YOLOv8 pass.
 
-    The structure fields are optional so a bare upload still works; the
-    dashboard sends them from its form, and the coordinates drive the weather
-    lookup for the site rather than a fixed demo location.
+    The structure fields are optional so a bare upload still works. The
+    dashboard sends a place name, which is geocoded into the coordinates the
+    weather lookup runs against, so the verdict reflects the real site rather
+    than a fixed demo location. Explicit ``latitude``/``longitude`` still win
+    when a caller posts them.
     """
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in IMAGE_SUFFIXES:
@@ -403,8 +452,13 @@ def analyze(
             detail=f"Unsupported file type '{suffix or 'unknown'}'. Upload one of: {allowed}",
         )
 
-    lat = _coordinate(latitude, 90, "Latitude")
-    lon = _coordinate(longitude, 180, "Longitude")
+    # Resolved before detection: a typo in the location should come back in a
+    # second, not after a full YOLOv8 pass.
+    lat, lon = resolve_coordinates(
+        location,
+        _coordinate(latitude, 90, "Latitude"),
+        _coordinate(longitude, 180, "Longitude"),
+    )
 
     structure = Structure(
         name=structure_name.strip() or Path(file.filename or "").stem or "Untitled structure",

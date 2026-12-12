@@ -24,7 +24,7 @@ export default function DashboardShell({
           <div className="absolute -right-32 bottom-0 size-[420px] rounded-full bg-sky-600/10 blur-[150px]" />
         </div>
 
-        <MobileNav />
+        <MobileNav userName={userName} userEmail={userEmail} />
         {children}
       </div>
     </div>
