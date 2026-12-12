@@ -1,11 +1,8 @@
-"use client";
-
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   FileText,
   LayoutDashboard,
-  LogOut,
   ScanLine,
   Settings,
   ShieldCheck,
@@ -13,6 +10,7 @@ import {
 } from "lucide-react";
 
 import Logo from "@/components/Logo";
+import SignOutButton from "@/components/SignOutButton";
 
 /** Every destination the command centre exposes. */
 const NAV = [
@@ -32,8 +30,25 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function Sidebar() {
+/** "Inspector Azzam" → IA, "azzam@site.com" → AZ. */
+function initials(label: string) {
+  const words = label
+    .replace(/@.*/, "")
+    .split(/[\s._-]+/)
+    .filter(Boolean);
+
+  const first = words[0]?.[0] ?? "?";
+  const second = words.length > 1 ? words[1][0] : (words[0]?.[1] ?? "");
+
+  return (first + second).toUpperCase();
+}
+
+type UserProps = { userName: string; userEmail: string };
+
+export function Sidebar({ userName, userEmail }: UserProps) {
   const pathname = usePathname();
+  const name = userName || "Signed in";
+  const subtitle = userName && userEmail && userName !== userEmail ? userEmail : "Field engineer";
 
   return (
     <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-white/[0.03] px-4 py-6 backdrop-blur-xl lg:flex">
@@ -83,21 +98,15 @@ export function Sidebar() {
 
           <div className="mt-3 flex items-center gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-cyan-300 to-sky-500 text-xs font-bold text-slate-950">
-              AZ
+              {initials(name)}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-white">Inspector Azzam</p>
-              <p className="truncate text-xs text-slate-500">Field Engineer</p>
+              <p className="truncate text-sm font-medium text-white">{name}</p>
+              <p className="truncate text-xs text-slate-500">{subtitle}</p>
             </div>
           </div>
 
-          <Link
-            href="/"
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-300/30 hover:bg-white/10 hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
-          >
-            <LogOut className="size-3.5" />
-            Log out
-          </Link>
+          <SignOutButton />
         </div>
       </div>
     </aside>

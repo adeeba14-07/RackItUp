@@ -4,10 +4,18 @@ import type { ReactNode } from "react";
 import { MobileNav, Sidebar } from "@/components/Sidebar";
 
 /** Sidebar, mobile strip and ambient light — the frame every dashboard screen sits in. */
-export default function DashboardShell({ children }: { children: ReactNode }) {
+export default function DashboardShell({
+  children,
+  userName,
+  userEmail,
+}: {
+  children: ReactNode;
+  userName: string;
+  userEmail: string;
+}) {
   return (
     <div className="flex min-h-screen bg-[#05070c] text-slate-100">
-      <Sidebar />
+      <Sidebar userName={userName} userEmail={userEmail} />
 
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Ambient light so the command centre isn't a flat black sheet */}
