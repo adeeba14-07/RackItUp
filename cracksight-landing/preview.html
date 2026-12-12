@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CrackSight landing preview</title>
+  <style>
+    html, body { margin: 0; background: #0b1020; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    html { scroll-behavior: smooth; }
+  </style>
+  <link rel="stylesheet" href="landing/landing.css" />
+</head>
+<body>
+  <div id="root" class="cs-root"></div>
+  <script src="landing/markup.js"></script>
+  <script src="landing/scene.js"></script>
+  <script>
+    var root = document.getElementById('root');
+    root.innerHTML = CrackSightMarkup.markup;
+    CrackSightLanding.mountLanding(root);
+  </script>
+</body>
+</html>
