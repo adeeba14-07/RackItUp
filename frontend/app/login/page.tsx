@@ -7,6 +7,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import { ArrowLeft, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
 
+import Logo from "@/components/Logo";
+
 /** Length of the simulated auth round-trip before the redirect fires. */
 const REDIRECT_DELAY_MS = 1000;
 
@@ -127,13 +129,8 @@ export default function LoginPage() {
             Back to home
           </Link>
 
-          <div className="mt-9 flex items-center gap-2.5">
-            <span className="grid size-9 place-items-center rounded-xl border border-white/20 bg-white/10 text-xs font-bold text-cyan-200 backdrop-blur-md">
-              CS
-            </span>
-            <span className="bg-gradient-to-r from-white to-cyan-400 bg-clip-text text-lg font-semibold tracking-tight text-transparent">
-              CrackSight
-            </span>
+          <div className="mt-9">
+            <Logo />
           </div>
 
           <motion.div

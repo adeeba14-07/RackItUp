@@ -12,6 +12,8 @@ import {
   UploadCloud,
 } from "lucide-react";
 
+import Logo from "@/components/Logo";
+
 /** Every destination the command centre exposes. */
 const NAV = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
@@ -39,12 +41,7 @@ export function Sidebar() {
         href="/"
         className="flex items-center gap-2.5 rounded-xl px-2 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
       >
-        <span className="grid size-9 place-items-center rounded-xl border border-white/20 bg-white/10 text-xs font-bold text-cyan-200">
-          CS
-        </span>
-        <span className="bg-gradient-to-r from-white to-cyan-400 bg-clip-text text-lg font-semibold tracking-tight text-transparent">
-          CrackSight
-        </span>
+        <Logo />
       </Link>
 
       <nav aria-label="Command center" className="mt-9 space-y-1">

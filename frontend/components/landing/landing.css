@@ -54,8 +54,9 @@
   padding: 9px 12px 9px 16px; border-radius: 999px; transition: background-color .3s ease;
 }
 .cs-nav.is-solid { background-color: rgba(8, 12, 30, .55); }
-.cs-logo { display: inline-flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-weight: 700; letter-spacing: -.01em; }
-.cs-logo-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; font-size: 12px; font-weight: 800; color: #5eead4; background: rgba(94, 234, 212, .12); border: 1px solid rgba(94, 234, 212, .35); }
+.cs-logo { display: inline-flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-weight: 800; letter-spacing: -.015em; }
+.cs-logo-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: #22d3ee; background: rgba(34, 211, 238, .10); border: 1px solid rgba(34, 211, 238, .30); }
+.cs-logo-icon { width: 16px; height: 16px; filter: drop-shadow(0 0 8px rgba(34, 211, 238, .8)); }
 .cs-nav-links { display: flex; gap: 6px; }
 .cs-nav-links a { color: rgba(255, 255, 255, .82); text-decoration: none; font-size: 14px; padding: 8px 12px; border-radius: 999px; transition: background .2s, color .2s; }
 .cs-nav-links a:hover { background: rgba(255, 255, 255, .12); color: #fff; }
@@ -92,15 +93,20 @@
 .cs-hero { justify-content: flex-start; padding-top: clamp(104px, 14vh, 160px); }
 .cs-hero-inner { position: relative; text-align: center; max-width: 760px; display: flex; flex-direction: column; align-items: center; }
 .cs-hero-inner::before { content: ""; position: absolute; inset: -30px -80px; z-index: -1; background: radial-gradient(closest-side, rgba(5, 9, 26, .38), transparent); }
-.cs-eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: .26em; text-transform: uppercase; color: #bff3ff; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .22); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.cs-eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: .26em; text-transform: uppercase; color: #bff3ff; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .22); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); text-shadow: 0 1px 14px rgba(0, 0, 0, .55), 0 0 18px rgba(255, 255, 255, .22); }
 .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: #5eead4; box-shadow: 0 0 10px #5eead4; }
 .cs-title {
-  margin: 16px 0 4px; font-size: clamp(54px, 10.5vw, 132px); line-height: .98; letter-spacing: -.045em; font-weight: 800;
+  margin: 16px 0 4px; font-size: clamp(54px, 10.5vw, 132px); line-height: .98; letter-spacing: -.045em; font-weight: 900;
   background: linear-gradient(180deg, #fff 25%, #b8f0ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 6px 28px rgba(0, 0, 0, .35));
+  /* Strong white halo keeps the wordmark readable against the SVG scene; the last shadow seats it. */
+  filter:
+    drop-shadow(0 0 3px rgba(255, 255, 255, .95))
+    drop-shadow(0 0 26px rgba(255, 255, 255, .8))
+    drop-shadow(0 0 60px rgba(255, 255, 255, .45))
+    drop-shadow(0 4px 16px rgba(0, 0, 0, .6));
 }
-.cs-tagline { margin: 6px 0 10px; font-size: clamp(20px, 2.6vw, 30px); font-weight: 600; letter-spacing: -.01em; text-shadow: 0 2px 20px rgba(0, 0, 0, .45); }
-.cs-sub { margin: 0 0 24px; max-width: 470px; font-size: clamp(14px, 1.3vw, 17px); line-height: 1.6; color: rgba(255, 255, 255, .88); text-shadow: 0 2px 16px rgba(0, 0, 0, .55); }
+.cs-tagline { margin: 6px 0 10px; font-size: clamp(20px, 2.6vw, 30px); font-weight: 600; letter-spacing: -.01em; text-shadow: 0 2px 22px rgba(0, 0, 0, .6), 0 0 26px rgba(255, 255, 255, .32); }
+.cs-sub { margin: 0 0 24px; max-width: 470px; font-size: clamp(14px, 1.3vw, 17px); line-height: 1.6; color: rgba(255, 255, 255, .88); text-shadow: 0 2px 18px rgba(0, 0, 0, .65), 0 0 20px rgba(255, 255, 255, .2); }
 .cs-cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
 .cs-cta--center { margin-top: 26px; }
 .cs-scroll-cue { position: absolute; left: 50%; bottom: 30px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 11px; letter-spacing: .3em; text-transform: uppercase; color: rgba(255, 255, 255, .8); text-shadow: 0 1px 12px rgba(0, 0, 0, .6); }
