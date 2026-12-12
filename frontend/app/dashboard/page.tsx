@@ -34,6 +34,16 @@ const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 /** The four levels the rules engine answers with. */
 const PRIORITY_LEVELS: Priority[] = ["Low", "Medium", "High", "Urgent"];
 
+/**
+ * How long the dashboard waits for /analyze before giving up.
+ *
+ * A cold Render instance can spend the better part of a minute booting and
+ * loading the YOLO weights, and the four-quadrant pass is slow on top of that.
+ * The browser's own patience is shorter than that, so the request carries an
+ * explicit deadline instead of failing while the backend is still working.
+ */
+const ANALYZE_TIMEOUT_MS = 60_000;
+
 /** Offered in the structure form. The backend stores whatever it is sent. */
 const STRUCTURE_TYPES = [
   "Road Bridge",
@@ -1012,8 +1022,17 @@ export default function DashboardPage() {
     body.append("structure_type", form.type);
     body.append("location", form.location.trim());
 
+    // A cold backend plus the four-quadrant YOLO pass can outlast the browser's
+    // default patience, so the request gets a deadline of its own.
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => controller.abort(), ANALYZE_TIMEOUT_MS);
+
     try {
-      const response = await fetch(`${API_BASE}/analyze`, { method: "POST", body });
+      const response = await fetch(`${API_BASE}/analyze`, {
+        method: "POST",
+        body,
+        signal: controller.signal,
+      });
       if (!response.ok) {
         // FastAPI reports failures as {"detail": "..."}.
         const failure = (await response.json().catch(() => null)) as { detail?: string } | null;
@@ -1026,11 +1045,14 @@ export default function DashboardPage() {
     } catch (cause) {
       setResult(null);
       setError(
-        cause instanceof TypeError
-          ? `Could not reach the analysis API at ${API_BASE}. Start it with "uvicorn backend.main:app --port 8000".`
-          : (cause as Error).message,
+        (cause as Error)?.name === "AbortError"
+          ? `The analysis was still running after ${ANALYZE_TIMEOUT_MS / 1000} seconds, so the request was cancelled. The API may be warming up — try again.`
+          : cause instanceof TypeError
+            ? `Could not reach the analysis API at ${API_BASE}. Start it with "uvicorn backend.main:app --port 8000".`
+            : (cause as Error).message,
       );
     } finally {
+      window.clearTimeout(deadline);
       setAnalyzing(false);
     }
   }
