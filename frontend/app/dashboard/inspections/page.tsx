@@ -1,31 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Loader2, RefreshCw, ScanLine } from "lucide-react";
 import { RISK_STYLES, type Priority } from "@/components/RiskGauge";
+import { createClient } from "@/lib/supabase/client";
 
-/**
- * Where the scan ledger lives.
- *
- * `NEXT_PUBLIC_API_URL` is set in `frontend/.env.local`; `http://localhost:8000`
- * is the FastAPI service in `backend/main.py`. Next inlines the value at build
- * time, so changing it needs a dev-server restart or a rebuild.
- */
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(
-  /\/+$/,
-  "",
-);
-
-/** One row of `GET /scans`, as recorded by the `/analyze` endpoint. */
+/** One row of `public.scans`, as written by the command center after an analysis. */
 type ScanRecord = {
   id: string;
-  timestamp: string;
-  priority: string;
-  reason: string;
+  created_at: string;
+  structure_name: string | null;
+  structure_type: string | null;
+  location: string | null;
+  priority: string | null;
+  risk_score: number | null;
+  crack_count: number | null;
+  engine: string | null;
+  reason: string | null;
 };
 
-/** Loading, failure and the loaded ledger are mutually exclusive. */
+/** Loading, failure and the loaded history are mutually exclusive. */
 type State =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -33,16 +28,16 @@ type State =
 
 const PRIORITY_LEVELS: Priority[] = ["Low", "Medium", "High", "Urgent"];
 
-/** Badge colours for a known level; anything the API invents falls back to neutral. */
-function badgeFor(priority: string) {
+/** Badge colours for a known level; anything else falls back to neutral. */
+function badgeFor(priority: string | null) {
   const level = PRIORITY_LEVELS.find(
-    (value) => value.toLowerCase() === priority.trim().toLowerCase(),
+    (value) => value.toLowerCase() === (priority ?? "").trim().toLowerCase(),
   );
   return level ? RISK_STYLES[level].badge : "border-white/20 bg-white/5 text-slate-300";
 }
 
-function isPriority(priority: string, level: Priority) {
-  return priority.trim().toLowerCase() === level.toLowerCase();
+function isPriority(priority: string | null, level: Priority) {
+  return (priority ?? "").trim().toLowerCase() === level.toLowerCase();
 }
 
 /** `2026-03-12T09:41:07+00:00` → `12 Mar 2026, 09:41`; unparsable values pass through. */
@@ -79,45 +74,60 @@ export default function InspectionsPage() {
   // Bumping this re-runs the effect — that is what the retry and refresh buttons do.
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  const load = useCallback(async () => {
+    const supabase = createClient();
 
-    async function loadScans() {
-      setState({ status: "loading" });
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
-      try {
-        const response = await fetch(`${API_BASE}/scans`, {
-          signal: controller.signal,
-          cache: "no-store",
-        });
-        if (!response.ok) {
-          throw new Error(`The scans endpoint answered HTTP ${response.status}.`);
-        }
+    if (authError) throw new Error(authError.message);
+    if (!user) throw new Error("You are signed out. Sign in again to see your scans.");
 
-        const payload: unknown = await response.json();
-        if (!Array.isArray(payload)) {
-          throw new Error("The scans endpoint did not return a list of scans.");
-        }
+    const { data, error } = await supabase
+      .from("scans")
+      .select(
+        "id, created_at, structure_name, structure_type, location, priority, risk_score, crack_count, engine, reason",
+      )
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false });
 
-        // The API appends oldest first; the table reads newest first.
-        setState({ status: "ready", scans: (payload as ScanRecord[]).slice().reverse() });
-      } catch (cause) {
-        // An abort is this effect cleaning up, not a failure worth reporting.
-        if (controller.signal.aborted) return;
-
-        setState({
-          status: "error",
-          message:
-            cause instanceof TypeError
-              ? `Could not reach the scans API at ${API_BASE}. Start it with "uvicorn backend.main:app --port 8000".`
-              : (cause as Error).message,
-        });
+    if (error) {
+      // PostgREST says PGRST205 when the table is not in the schema cache.
+      if (error.code === "PGRST205") {
+        throw new Error(
+          "The 'scans' table does not exist in your Supabase project yet. Run supabase/migrations/0001_scans.sql in the SQL editor, then refresh.",
+        );
       }
+      throw new Error(error.message);
     }
 
-    void loadScans();
-    return () => controller.abort();
-  }, [attempt]);
+    return (data ?? []) as ScanRecord[];
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+
+    load()
+      .then((scans) => {
+        if (alive) setState({ status: "ready", scans });
+      })
+      .catch((cause: unknown) => {
+        if (alive) setState({ status: "error", message: (cause as Error).message });
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [attempt, load]);
+
+  /** Show the spinner immediately, then re-run the query. */
+  function refresh() {
+    setState({ status: "loading" });
+    setAttempt((value) => value + 1);
+  }
+
 
   const scans = state.status === "ready" ? state.scans : [];
 
@@ -157,8 +167,8 @@ export default function InspectionsPage() {
           <div>
             <h1 className="text-lg font-semibold text-white sm:text-xl">Inspections</h1>
             <p className="mt-1 max-w-lg text-xs leading-relaxed text-slate-400">
-              Every frame the model has scored, newest first, straight from the analysis
-              API&apos;s scan ledger.
+              Every frame you have scored, newest first, straight from the scans table in
+              your Supabase account.
             </p>
           </div>
 
@@ -193,13 +203,13 @@ export default function InspectionsPage() {
             <div>
               <h2 className="text-sm font-semibold text-white">Scan history</h2>
               <p className="mt-1 text-xs text-slate-500">
-                Table scan_history · in-memory, cleared when the API restarts
+                Table scans · Supabase · your account only
               </p>
             </div>
 
             <button
               type="button"
-              onClick={() => setAttempt((value) => value + 1)}
+              onClick={refresh}
               disabled={state.status === "loading"}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] tracking-[0.12em] text-slate-400 uppercase transition-colors hover:border-cyan-300/30 hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -211,9 +221,10 @@ export default function InspectionsPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[40rem] border-collapse text-left text-sm">
+            <table className="w-full min-w-[46rem] border-collapse text-left text-sm">
               <caption className="sr-only">
-                Past CrackSight scans with their priority, reasoning and capture time
+                Your past CrackSight scans with the structure, priority, crack count and
+                capture time
               </caption>
 
               <thead>
@@ -222,10 +233,13 @@ export default function InspectionsPage() {
                     Scan
                   </th>
                   <th scope="col" className="px-4 py-3 font-medium">
-                    Priority
+                    Structure
                   </th>
                   <th scope="col" className="px-4 py-3 font-medium">
-                    Reason
+                    Cracks
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-medium">
+                    Priority
                   </th>
                   <th scope="col" className="px-5 py-3 text-right font-medium">
                     Captured
@@ -236,29 +250,29 @@ export default function InspectionsPage() {
               <tbody>
                 {state.status === "loading" ? (
                   <tr>
-                    <td colSpan={4} className="px-5 py-14 text-center">
+                    <td colSpan={5} className="px-5 py-14 text-center">
                       <span
                         role="status"
                         className="inline-flex items-center gap-2 text-sm text-slate-400"
                       >
                         <Loader2 aria-hidden className="size-4 animate-spin" />
-                        Loading scans…
+                        Loading your scans…
                       </span>
                     </td>
                   </tr>
                 ) : state.status === "error" ? (
                   <tr>
-                    <td colSpan={4} className="px-5 py-12 text-center">
+                    <td colSpan={5} className="px-5 py-12 text-center">
                       <p className="inline-flex items-center gap-2 text-sm font-medium text-red-300">
                         <AlertTriangle aria-hidden className="size-4" />
-                        Could not load the scan ledger
+                        Could not load your scan history
                       </p>
                       <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-slate-400">
                         {state.message}
                       </p>
                       <button
                         type="button"
-                        onClick={() => setAttempt((value) => value + 1)}
+                        onClick={refresh}
                         className="mt-5 inline-flex items-center gap-2 rounded-full border border-cyan-300/40 bg-gradient-to-r from-cyan-400 to-sky-500 px-5 py-2 text-xs font-semibold text-slate-950 transition hover:brightness-110 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070c] focus-visible:outline-none"
                       >
                         <RefreshCw aria-hidden className="size-3.5" />
@@ -268,7 +282,7 @@ export default function InspectionsPage() {
                   </tr>
                 ) : scans.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-5 py-16 text-center">
+                    <td colSpan={5} className="px-5 py-16 text-center">
                       <span className="mx-auto grid size-12 place-items-center rounded-2xl border border-white/10 bg-white/5 text-cyan-200/80">
                         <ScanLine aria-hidden className="size-5" />
                       </span>
@@ -289,7 +303,7 @@ export default function InspectionsPage() {
                   </tr>
                 ) : (
                   scans.map((scan) => {
-                    const age = ageOf(scan.timestamp);
+                    const age = ageOf(scan.created_at);
                     return (
                       <tr
                         key={scan.id}
@@ -299,6 +313,30 @@ export default function InspectionsPage() {
                           <span className="font-mono text-xs tracking-tight text-cyan-200">
                             {scan.id}
                           </span>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            {scan.engine ?? "—"}
+                          </p>
+                        </td>
+
+                        <td className="px-4 py-3.5 align-top">
+                          <p className="max-w-xs truncate text-xs font-medium text-white">
+                            {scan.structure_name || "Unnamed structure"}
+                          </p>
+                          <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                            {scan.structure_type || "—"}
+                            {scan.location ? ` · ${scan.location}` : ""}
+                          </p>
+                        </td>
+
+                        <td className="px-4 py-3.5 align-top">
+                          <span className="text-xs text-slate-300">
+                            {scan.crack_count ?? 0}
+                          </span>
+                          {scan.risk_score !== null ? (
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              risk {scan.risk_score}/100
+                            </p>
+                          ) : null}
                         </td>
 
                         <td className="px-4 py-3.5 align-top">
@@ -309,13 +347,9 @@ export default function InspectionsPage() {
                           </span>
                         </td>
 
-                        <td className="max-w-xl px-4 py-3.5 align-top text-xs leading-relaxed text-slate-300">
-                          {scan.reason || "No reason was recorded for this scan."}
-                        </td>
-
                         <td className="px-5 py-3.5 align-top text-right whitespace-nowrap">
                           <p className="text-xs text-slate-300">
-                            {formatCaptured(scan.timestamp)}
+                            {formatCaptured(scan.created_at)}
                           </p>
                           {age ? (
                             <p className="mt-0.5 text-[11px] text-slate-500">{age}</p>
