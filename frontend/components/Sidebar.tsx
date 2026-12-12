@@ -1,15 +1,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  FileText,
-  LayoutDashboard,
-  ScanLine,
-  Settings,
-  ShieldCheck,
-  UploadCloud,
-} from "lucide-react";
+import { FileText, LayoutDashboard, ScanLine, Settings, UploadCloud } from "lucide-react";
 
 import Logo from "@/components/Logo";
+import ModelStatus from "@/components/ModelStatus";
 import SignOutButton from "@/components/SignOutButton";
 
 /** Every destination the command centre exposes. */
@@ -48,7 +42,7 @@ type UserProps = { userName: string; userEmail: string };
 export function Sidebar({ userName, userEmail }: UserProps) {
   const pathname = usePathname();
   const name = userName || "Signed in";
-  const subtitle = userName && userEmail && userName !== userEmail ? userEmail : "Field engineer";
+  const subtitle = userEmail && userEmail !== name ? userEmail : "";
 
   return (
     <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-white/[0.03] px-4 py-6 backdrop-blur-xl lg:flex">
@@ -81,15 +75,7 @@ export function Sidebar({ userName, userEmail }: UserProps) {
       </nav>
 
       <div className="mt-auto space-y-4">
-        <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-          <div className="flex items-center gap-2 text-[11px] font-medium tracking-[0.16em] text-emerald-300 uppercase">
-            <ShieldCheck className="size-3.5" />
-            Model online
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-            YOLOv8 · 4-quadrant sweep · 94% recall
-          </p>
-        </div>
+        <ModelStatus />
 
         <div className="rounded-xl border border-white/10 bg-white/5 p-3">
           <h2 className="text-[10px] font-medium tracking-[0.16em] text-slate-500 uppercase">
@@ -102,7 +88,9 @@ export function Sidebar({ userName, userEmail }: UserProps) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-white">{name}</p>
-              <p className="truncate text-xs text-slate-500">{subtitle}</p>
+              {subtitle ? (
+                <p className="truncate text-xs text-slate-500">{subtitle}</p>
+              ) : null}
             </div>
           </div>
 

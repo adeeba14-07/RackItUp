@@ -2,76 +2,71 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
   CloudRain,
   Droplets,
   Loader2,
+  MapPin,
   ScanLine,
+  ShieldAlert,
   Thermometer,
   UploadCloud,
   Wind,
   Wrench,
 } from "lucide-react";
+
 import RiskGauge, { RISK_STYLES, type Priority } from "@/components/RiskGauge";
+import { API_BASE, type AnalysisResult, type Detection, type Structure, type Weather } from "@/lib/api";
+import { createClient } from "@/lib/supabase/client";
 
 /** Cubic-bezier "expo out" — matches the landing and login pages. */
 const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-/**
- * Where the FastAPI analysis service listens.
- *
- * Read from `NEXT_PUBLIC_API_URL` (set in `frontend/.env.local`) so the dashboard
- * can be pointed at a deployed API without touching this file. Next inlines the
- * value at build time, so a rebuild is needed after changing it. The trailing
- * slash is trimmed because every call site appends its own leading slash.
- */
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000"
-).replace(/\/+$/, "");
-
-/** The five fields `POST /analyze` answers with. */
-type AnalysisResult = {
-  annotated_image_url: string;
-  priority: string;
-  reason: string;
-  action: string;
-  weather: string;
-};
-
+/** The four levels the rules engine answers with. */
 const PRIORITY_LEVELS: Priority[] = ["Low", "Medium", "High", "Urgent"];
 
-/** The API answers with one of the four levels; an unparsable reply lands in the middle. */
+/** Offered in the structure form. The backend stores whatever it is sent. */
+const STRUCTURE_TYPES = [
+  "Road Bridge",
+  "Rail Bridge",
+  "Flyover",
+  "Building",
+  "Dam",
+  "Tower",
+  "Other",
+];
+
+/**
+ * The API answers with one of the four levels; an unparsable reply lands in the
+ * middle rather than crashing the dial.
+ */
 function toPriority(value: string): Priority {
   const normalised = value.trim().toLowerCase();
   return PRIORITY_LEVELS.find((level) => level.toLowerCase() === normalised) ?? "Medium";
 }
 
-/** `/analyze` returns root-relative static paths, so they are resolved against the API host. */
-function assetUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) return path;
-  return `${API_BASE}${path.startsWith("/") ? "" : "/"}${path}`;
-}
-
-/** Shown until the first real analysis lands, so the command centre never reads as empty. */
-const SAMPLE = {
-  priority: "Urgent" as Priority,
-  asset: "Forth Bridge — North Girder, Span 7",
-  reason:
-    "Hairline shear fracture found along the north girder weld seam. 12.4 cm long, 6 mm wider than the previous scan, and reported by three overlapping quadrants.",
-  action:
-    "Restrict heavy vehicle access to Span 7 and dispatch a welding crew within 24 hours. Re-scan the seam after repair and again after the next rainfall.",
+/** What the user types before an analysis exists. */
+type StructureForm = {
+  name: string;
+  type: string;
+  location: string;
+  latitude: string;
+  longitude: string;
 };
 
-const WEATHER = {
-  condition: "Light rain",
-  temperature: 18,
-  humidity: 82,
-  wind: 24,
-  note: "Moisture ingress accelerates crack growth — schedule repair before the next storm.",
+const EMPTY_FORM: StructureForm = {
+  name: "",
+  type: STRUCTURE_TYPES[0],
+  location: "",
+  latitude: "",
+  longitude: "",
 };
+
+/** A dropped file plus the pixel size the browser reported for it. */
+type Scan = { file: File; url: string; width: number; height: number };
 
 const panel = {
   hidden: { opacity: 0, y: 26 },
@@ -93,18 +88,164 @@ function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** `2026-03-12T09:41:07+00:00` → `12 Mar 2026, 09:41`; unparsable values pass through. */
+function formatStamp(timestamp: string) {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+
+  return date.toLocaleString([], {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const INPUT_CLASS =
+  "w-full rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/25 focus:outline-none disabled:opacity-60";
+
+function Field({
+  id,
+  label,
+  hint,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <label
+        htmlFor={id}
+        className="mb-1.5 block text-[10px] font-medium tracking-[0.16em] text-slate-400 uppercase"
+      >
+        {label}
+      </label>
+      {children}
+      {hint ? <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{hint}</p> : null}
+    </div>
+  );
+}
+
+/** The site details the analysis is run against. */
+function StructureFormFields({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: StructureForm;
+  onChange: (next: StructureForm) => void;
+  disabled: boolean;
+}) {
+  const set = (patch: Partial<StructureForm>) => onChange({ ...value, ...patch });
+
+  return (
+    <div className="rounded-2xl border border-white/15 bg-white/[0.04] p-5 backdrop-blur-lg">
+      <h2 className="text-[11px] font-medium tracking-[0.18em] text-slate-400 uppercase">
+        Structure under inspection
+      </h2>
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field id="structure-name" label="Structure name">
+          <input
+            id="structure-name"
+            name="structure-name"
+            type="text"
+            required
+            value={value.name}
+            onChange={(event) => set({ name: event.target.value })}
+            disabled={disabled}
+            placeholder="Forth Bridge — North Girder, Span 7"
+            className={INPUT_CLASS}
+          />
+        </Field>
+
+        <Field id="structure-type" label="Structure type">
+          <select
+            id="structure-type"
+            name="structure-type"
+            value={value.type}
+            onChange={(event) => set({ type: event.target.value })}
+            disabled={disabled}
+            className={INPUT_CLASS}
+          >
+            {STRUCTURE_TYPES.map((type) => (
+              <option key={type} value={type} className="bg-[#0b1220]">
+                {type}
+              </option>
+            ))}
+          </select>
+        </Field>
+
+        <div className="sm:col-span-2">
+          <Field id="structure-location" label="Location">
+            <input
+              id="structure-location"
+              name="structure-location"
+              type="text"
+              value={value.location}
+              onChange={(event) => set({ location: event.target.value })}
+              disabled={disabled}
+              placeholder="South Queensferry, Scotland"
+              className={INPUT_CLASS}
+            />
+          </Field>
+        </div>
+
+        <Field id="latitude" label="Latitude" hint="Optional — drives the weather lookup.">
+          <input
+            id="latitude"
+            name="latitude"
+            type="number"
+            step="any"
+            min={-90}
+            max={90}
+            value={value.latitude}
+            onChange={(event) => set({ latitude: event.target.value })}
+            disabled={disabled}
+            placeholder="56.0004"
+            className={INPUT_CLASS}
+          />
+        </Field>
+
+        <Field id="longitude" label="Longitude" hint="Optional — drives the weather lookup.">
+          <input
+            id="longitude"
+            name="longitude"
+            type="number"
+            step="any"
+            min={-180}
+            max={180}
+            value={value.longitude}
+            onChange={(event) => set({ longitude: event.target.value })}
+            disabled={disabled}
+            placeholder="-3.3884"
+            className={INPUT_CLASS}
+          />
+        </Field>
+      </div>
+    </div>
+  );
+}
+
 function UploadZone({
   file,
   onFile,
+  disabled,
 }: {
   file: File | null;
   onFile: (file: File | null) => void;
+  disabled: boolean;
 }) {
   const [dragging, setDragging] = useState(false);
 
   function handleDrop(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     setDragging(false);
+    if (disabled) return;
     const dropped = event.dataTransfer.files?.[0];
     if (dropped) onFile(dropped);
   }
@@ -114,20 +255,24 @@ function UploadZone({
       htmlFor="scan-file"
       onDragOver={(event) => {
         event.preventDefault();
-        setDragging(true);
+        if (!disabled) setDragging(true);
       }}
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
+      aria-disabled={disabled}
       className={`group relative flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors ${
-        dragging
-          ? "border-cyan-300/70 bg-cyan-400/10"
-          : "border-white/20 bg-white/[0.03] hover:border-cyan-300/40 hover:bg-white/[0.05]"
+        disabled
+          ? "cursor-not-allowed border-white/10 bg-white/[0.02] opacity-60"
+          : dragging
+            ? "border-cyan-300/70 bg-cyan-400/10"
+            : "border-white/20 bg-white/[0.03] hover:border-cyan-300/40 hover:bg-white/[0.05]"
       }`}
     >
       <input
         id="scan-file"
         type="file"
-        accept="image/*,video/*"
+        accept="image/*"
+        disabled={disabled}
         className="sr-only"
         onChange={(event) => onFile(event.target.files?.[0] ?? null)}
       />
@@ -146,11 +291,10 @@ function UploadZone({
       </motion.span>
 
       <p className="mt-5 text-base font-medium text-white">
-        {file ? "Drop another file to replace" : "Drop an image or video to inspect"}
+        {file ? "Drop another frame to replace" : "Drop a frame to inspect"}
       </p>
       <p className="mt-2 max-w-sm text-sm text-slate-400">
-        Bridge frames, drone footage or close-up crack shots. JPG, PNG, WEBP, MP4 and MOV
-        up to 200 MB.
+        Bridge frames or close-up crack shots. JPG, PNG, WEBP, BMP or TIFF.
       </p>
 
       {file ? (
@@ -199,147 +343,234 @@ function ScanOverlay() {
   );
 }
 
-function PreviewPanel({
-  file,
-  previewUrl,
-  annotatedUrl,
-  analyzing,
+/** Empty panel used before the API has answered anything. */
+function EmptyCard({
+  title,
+  text,
+  icon,
 }: {
-  file: File | null;
-  previewUrl: string | null;
-  annotatedUrl: string | null;
-  analyzing: boolean;
+  title: string;
+  text: string;
+  icon?: ReactNode;
 }) {
-  const isVideo = file?.type.startsWith("video/") ?? false;
-
-  return (
-    <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-white/10 bg-black/50 lg:aspect-auto lg:h-full lg:min-h-[440px]">
-      {annotatedUrl ? (
-        <Image
-          src={annotatedUrl}
-          alt={`Cracks detected in ${file?.name ?? "the inspected frame"}, boxed by the model`}
-          fill
-          unoptimized
-          sizes="(min-width: 1024px) 50vw, 100vw"
-          className="object-contain"
-        />
-      ) : previewUrl ? (
-        isVideo ? (
-          <video
-            src={previewUrl}
-            controls
-            loop
-            muted
-            playsInline
-            className="size-full object-contain"
-          />
-        ) : (
-          <Image
-            src={previewUrl}
-            alt={`Uploaded inspection frame: ${file?.name ?? "scan"}`}
-            fill
-            unoptimized
-            sizes="(min-width: 1024px) 50vw, 100vw"
-            className="object-contain"
-          />
-        )
-      ) : (
-        <>
-          <Image
-            src="/bridge-bg.webp"
-            alt="Reference frame of the bridge under inspection"
-            fill
-            sizes="(min-width: 1024px) 50vw, 100vw"
-            className="object-cover object-center"
-          />
-          <div aria-hidden className="absolute inset-0 bg-[#05070c]/45" />
-
-          {/* Placeholder detection so the split view reads correctly before an upload */}
-          <div
-            aria-hidden
-            className="absolute top-[34%] left-[44%] h-[26%] w-[24%] rounded-md border-2 border-red-400/80 shadow-[0_0_26px_rgba(248,113,113,0.5)]"
-          >
-            <span className="absolute -top-6 left-0 rounded bg-red-500/90 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white uppercase">
-              crack · 94%
-            </span>
-          </div>
-
-          <p className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#05070c] to-transparent px-5 pt-10 pb-4 text-xs text-slate-400">
-            No frame loaded — drop an image or video above to inspect it here.
-          </p>
-        </>
-      )}
-
-      {analyzing ? <ScanOverlay /> : null}
-    </div>
-  );
-}
-
-function WeatherPanel({ weather }: { weather: string | null }) {
   return (
     <motion.div
       variants={item}
       className="rounded-2xl border border-white/20 bg-white/10 p-5 backdrop-blur-lg"
     >
       <h3 className="text-[11px] font-medium tracking-[0.18em] text-slate-400 uppercase">
-        Site conditions
+        {title}
       </h3>
-
-      {weather ? (
-        <div className="mt-4 flex items-start gap-3">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-sky-300/25 bg-sky-400/10 text-sky-200">
-            <CloudRain className="size-5" />
+      <div className="mt-4 flex items-start gap-3">
+        {icon ? (
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-slate-500">
+            {icon}
           </span>
-          <p className="text-sm leading-relaxed text-slate-200">{weather}</p>
-        </div>
-      ) : (
-        <>
-          <div className="mt-4 flex items-center gap-3">
-            <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-sky-300/25 bg-sky-400/10 text-sky-200">
-              <CloudRain className="size-5" />
-            </span>
-            <div>
-              <p className="text-2xl leading-none font-semibold text-white">
-                {WEATHER.temperature}°C
-              </p>
-              <p className="mt-1 text-xs text-slate-400">{WEATHER.condition}</p>
-            </div>
-          </div>
-
-          <dl className="mt-5 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <dt className="flex items-center gap-2 text-slate-400">
-                <Droplets className="size-3.5 text-sky-300" />
-                Humidity
-              </dt>
-              <dd className="font-medium text-white">{WEATHER.humidity}%</dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="flex items-center gap-2 text-slate-400">
-                <Wind className="size-3.5 text-sky-300" />
-                Wind
-              </dt>
-              <dd className="font-medium text-white">{WEATHER.wind} km/h</dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="flex items-center gap-2 text-slate-400">
-                <Thermometer className="size-3.5 text-sky-300" />
-                Deck temp.
-              </dt>
-              <dd className="font-medium text-white">{WEATHER.temperature + 4}°C</dd>
-            </div>
-          </dl>
-
-          <p className="mt-4 border-t border-white/10 pt-3 text-xs leading-relaxed text-slate-400">
-            {WEATHER.note}
-          </p>
-        </>
-      )}
+        ) : null}
+        <p className="text-sm leading-relaxed text-slate-400">{text}</p>
+      </div>
     </motion.div>
   );
 }
 
-function FindingsPanel({ reason, action }: { reason: string; action: string }) {
+/** Boxes from the response, positioned as percentages of the displayed frame. */
+function DetectionOverlay({
+  detections,
+  width,
+  height,
+}: {
+  detections: Detection[];
+  width: number;
+  height: number;
+}) {
+  if (!width || !height) return null;
+
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0">
+      {detections.map((detection, index) => {
+        const [x1, y1, x2, y2] = detection.bbox;
+        return (
+          <div
+            key={`${index}-${x1}-${y1}`}
+            className="absolute rounded-[2px] border-2 border-red-400 shadow-[0_0_18px_rgba(248,113,113,0.55)]"
+            style={{
+              left: `${(x1 / width) * 100}%`,
+              top: `${(y1 / height) * 100}%`,
+              width: `${((x2 - x1) / width) * 100}%`,
+              height: `${((y2 - y1) / height) * 100}%`,
+            }}
+          >
+            <span className="absolute top-0 left-0 bg-red-500/90 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white uppercase">
+              {detection.class_name} · {Math.round(detection.confidence * 100)}%
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PreviewPanel({
+  scan,
+  result,
+  analyzing,
+}: {
+  scan: Scan | null;
+  result: AnalysisResult | null;
+  analyzing: boolean;
+}) {
+  if (!scan) {
+    return (
+      <div className="grid aspect-[4/3] w-full place-items-center rounded-2xl border-2 border-dashed border-white/15 bg-white/[0.02] px-6 py-16 text-center lg:aspect-auto lg:h-full lg:min-h-[440px]">
+        <div>
+          <span className="mx-auto grid size-14 place-items-center rounded-2xl border border-white/10 bg-white/5 text-slate-500">
+            <ScanLine aria-hidden className="size-6" />
+          </span>
+          <p className="mt-4 text-sm font-medium text-white">No frame loaded</p>
+          <p className="mx-auto mt-2 max-w-xs text-xs leading-relaxed text-slate-400">
+            Drop a frame above and run the analysis. The boxes, their confidences and the
+            verdict appear here once the API answers.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const width = result?.image_width || scan.width;
+  const height = result?.image_height || scan.height;
+
+  return (
+    <div className="relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-2xl border border-white/10 bg-black/50 lg:aspect-auto lg:h-full lg:min-h-[440px]">
+      <div className="relative max-h-full">
+        <Image
+          src={scan.url}
+          alt={`Uploaded inspection frame: ${scan.file.name}`}
+          width={width || 1200}
+          height={height || 800}
+          unoptimized
+          className="block h-auto max-h-[min(72vh,640px)] w-auto max-w-full object-contain"
+        />
+        {result && !analyzing ? (
+          <DetectionOverlay
+            detections={result.detections}
+            width={result.image_width}
+            height={result.image_height}
+          />
+        ) : null}
+      </div>
+
+      {analyzing ? <ScanOverlay /> : null}
+
+      {result && !analyzing ? (
+        <p className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#05070c] via-[#05070c]/80 to-transparent px-5 pt-10 pb-3 text-[11px] text-slate-300">
+          {result.crack_count === 0
+            ? "No cracks detected in this frame."
+            : `${result.crack_count} detection${result.crack_count === 1 ? "" : "s"} drawn from the API response · frame ${result.image_width}×${result.image_height}`}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** One line of the weather card. */
+function WeatherRow({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <dt className="flex items-center gap-2 text-slate-400">
+        <span className="text-sky-300">{icon}</span>
+        {label}
+      </dt>
+      <dd className="font-medium text-white">{value}</dd>
+    </div>
+  );
+}
+
+function WeatherPanel({ weather }: { weather: Weather | null }) {
+  if (!weather) {
+    return (
+      <EmptyCard
+        title="Site conditions"
+        icon={<CloudRain className="size-5" />}
+        text="Weather is fetched for the structure's coordinates when an analysis runs."
+      />
+    );
+  }
+
+  const mocked = weather.source === "mock";
+
+  return (
+    <motion.div
+      variants={item}
+      className="rounded-2xl border border-white/20 bg-white/10 p-5 backdrop-blur-lg"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[11px] font-medium tracking-[0.18em] text-slate-400 uppercase">
+          Site conditions
+        </h3>
+        <span
+          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium tracking-[0.1em] uppercase ${
+            mocked
+              ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
+              : "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+          }`}
+        >
+          {mocked ? "Fallback" : "Live"}
+        </span>
+      </div>
+
+      <div className="mt-4 flex items-start gap-3">
+        <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-sky-300/25 bg-sky-400/10 text-sky-200">
+          <CloudRain aria-hidden className="size-5" />
+        </span>
+        <div>
+          {weather.temperature_c !== null ? (
+            <p className="text-2xl leading-none font-semibold text-white">
+              {weather.temperature_c.toFixed(1)}°C
+            </p>
+          ) : null}
+          <p className={`text-xs text-slate-400 ${weather.temperature_c !== null ? "mt-1" : ""}`}>
+            {weather.description}
+          </p>
+        </div>
+      </div>
+
+      {weather.humidity_pct !== null || weather.wind_kph !== null ? (
+        <dl className="mt-5 space-y-2.5 text-xs">
+          {weather.humidity_pct !== null ? (
+            <WeatherRow
+              icon={<Droplets className="size-3.5" />}
+              label="Humidity"
+              value={`${weather.humidity_pct}%`}
+            />
+          ) : null}
+          {weather.wind_kph !== null ? (
+            <WeatherRow
+              icon={<Wind className="size-3.5" />}
+              label="Wind"
+              value={`${weather.wind_kph.toFixed(1)} km/h`}
+            />
+          ) : null}
+          {weather.temperature_c !== null ? (
+            <WeatherRow
+              icon={<Thermometer className="size-3.5" />}
+              label="Temperature"
+              value={`${weather.temperature_c.toFixed(1)} °C`}
+            />
+          ) : null}
+        </dl>
+      ) : null}
+
+      {mocked ? (
+        <p className="mt-4 border-t border-white/10 pt-3 text-xs leading-relaxed text-amber-200/80">
+          The live lookup failed, so this verdict was scored against the fallback sentence
+          above. Treat the conditions as unverified.
+        </p>
+      ) : null}
+    </motion.div>
+  );
+}
+
+function FindingsPanel({ result }: { result: AnalysisResult }) {
   return (
     <motion.div
       variants={item}
@@ -352,7 +583,7 @@ function FindingsPanel({ reason, action }: { reason: string; action: string }) {
             Reason
           </h3>
           <p className="mt-2 border-l-2 border-red-400/60 pl-3 text-sm leading-relaxed text-slate-200">
-            {reason}
+            {result.reason || "The engine returned no reason for this verdict."}
           </p>
         </div>
 
@@ -362,7 +593,7 @@ function FindingsPanel({ reason, action }: { reason: string; action: string }) {
             Action
           </h3>
           <p className="mt-2 border-l-2 border-cyan-300/60 pl-3 text-sm leading-relaxed text-slate-200">
-            {action}
+            {result.action || "The engine returned no action for this verdict."}
           </p>
         </div>
       </div>
@@ -370,12 +601,111 @@ function FindingsPanel({ reason, action }: { reason: string; action: string }) {
   );
 }
 
+/** Gauge, priority and the facts the verdict was made from. */
+function RiskPanel({ result }: { result: AnalysisResult | null }) {
+  if (!result) {
+    return (
+      <EmptyCard
+        title="Risk assessment"
+        icon={<ShieldAlert className="size-5" />}
+        text="No verdict yet. The gauge, priority, reason and action appear only after the API has scored a frame."
+      />
+    );
+  }
+
+  const priority = toPriority(result.priority);
+  const risk = RISK_STYLES[priority];
+  const structure: Structure = result.structure;
+
+  return (
+    <motion.div
+      variants={item}
+      className="rounded-2xl border border-white/20 bg-white/10 p-5 backdrop-blur-lg"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[11px] font-medium tracking-[0.18em] text-slate-400 uppercase">
+          Risk assessment
+        </h2>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] font-medium text-slate-300">
+          <ShieldAlert aria-hidden className="size-3 text-cyan-300" />
+          {result.engine}
+        </span>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">
+        <RiskGauge priority={priority} score={result.risk_score} size={190} />
+
+        <dl className="min-w-36 flex-1 space-y-3 text-xs">
+          <div>
+            <dt className="text-slate-500">Priority</dt>
+            <dd className="mt-1">
+              <span
+                className={`inline-block rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-[0.14em] uppercase ${risk.badge}`}
+              >
+                {result.priority}
+              </span>
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-slate-500">Structure</dt>
+            <dd className="mt-0.5 text-sm font-medium text-white">{structure.name}</dd>
+            <dd className="mt-0.5 text-[11px] text-slate-400">{structure.type}</dd>
+          </div>
+
+          {structure.location || (structure.latitude !== null && structure.longitude !== null) ? (
+            <div>
+              <dt className="text-slate-500">Site</dt>
+              <dd className="mt-0.5 flex items-start gap-1.5 text-sm font-medium text-white">
+                <MapPin aria-hidden className="mt-0.5 size-3.5 shrink-0 text-slate-500" />
+                <span>
+                  {structure.location ||
+                    `${structure.latitude?.toFixed(4)}, ${structure.longitude?.toFixed(4)}`}
+                  {structure.location && structure.latitude !== null
+                    ? ` · ${structure.latitude.toFixed(4)}, ${structure.longitude?.toFixed(4)}`
+                    : ""}
+                </span>
+              </dd>
+            </div>
+          ) : null}
+
+          <div>
+            <dt className="text-slate-500">Cracks</dt>
+            <dd className="mt-1 flex flex-wrap items-center gap-1.5">
+              <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-medium text-white">
+                {result.crack_count} total
+              </span>
+              <span className="rounded-full border border-red-400/30 bg-red-400/10 px-2 py-0.5 text-[10px] font-medium text-red-300">
+                {result.severity.severe} severe
+              </span>
+              <span className="rounded-full border border-orange-400/30 bg-orange-400/10 px-2 py-0.5 text-[10px] font-medium text-orange-300">
+                {result.severity.moderate} moderate
+              </span>
+              <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                {result.severity.minor} minor
+              </span>
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-slate-500">Analyzed</dt>
+            <dd className="mt-0.5 text-sm font-medium text-white">
+              {formatStamp(result.timestamp)}
+            </dd>
+            <dd className="mt-0.5 font-mono text-[11px] text-slate-500">{result.scan_id}</dd>
+          </div>
+        </dl>
+      </div>
+    </motion.div>
+  );
+}
 export default function DashboardPage() {
-  const [scan, setScan] = useState<{ file: File; url: string } | null>(null);
+  const [form, setForm] = useState<StructureForm>(EMPTY_FORM);
+  const [scan, setScan] = useState<Scan | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
-  const [analyzedAt, setAnalyzedAt] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [historyNote, setHistoryNote] = useState<string | null>(null);
   const objectUrl = useRef<string | null>(null);
 
   // Object URLs must be revoked or the dropped file is held in memory forever.
@@ -391,25 +721,118 @@ export default function DashboardPage() {
     objectUrl.current = null;
     // A new frame invalidates the verdict that belonged to the previous one.
     setResult(null);
-    setAnalyzedAt(null);
     setError(null);
+    setHistoryNote(null);
+
     if (!next) {
       setScan(null);
       return;
     }
+
     const url = URL.createObjectURL(next);
     objectUrl.current = url;
-    setScan({ file: next, url });
+    setScan({ file: next, url, width: 0, height: 0 });
+
+    // The browser knows the frame's pixel size; the overlay needs it to place boxes.
+    const probe = new window.Image();
+    probe.onload = () => {
+      setScan((current) =>
+        current && current.url === url
+          ? { ...current, width: probe.naturalWidth, height: probe.naturalHeight }
+          : current,
+      );
+    };
+    probe.src = url;
+  }
+
+  /** Everything the API cannot guess: the frame, and the site it belongs to. */
+  function validationError(): string | null {
+    if (!scan) return "Drop a frame to inspect first.";
+    if (!form.name.trim()) return "Give the structure a name before running an analysis.";
+
+    const hasLat = form.latitude.trim() !== "";
+    const hasLon = form.longitude.trim() !== "";
+    if (hasLat !== hasLon) return "Enter both latitude and longitude, or neither.";
+
+    if (hasLat && hasLon) {
+      const lat = Number(form.latitude);
+      const lon = Number(form.longitude);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90)
+        return "Latitude must be between -90 and 90.";
+      if (!Number.isFinite(lon) || lon < -180 || lon > 180)
+        return "Longitude must be between -180 and 180.";
+    }
+
+    return null;
+  }
+
+  /**
+   * Write the verdict to the signed-in user's scan history.
+   *
+   * A failure here must not discard a verdict the API already produced, so it
+   * becomes a note next to the result instead of an error.
+   */
+  async function saveScan(data: AnalysisResult) {
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setHistoryNote("You are signed out, so this scan was not added to your history.");
+        return;
+      }
+
+      const { error: insertError } = await supabase.from("scans").insert({
+        id: data.scan_id,
+        user_id: user.id,
+        created_at: data.timestamp,
+        structure_name: data.structure.name,
+        structure_type: data.structure.type,
+        location: data.structure.location,
+        priority: data.priority,
+        risk_score: data.risk_score,
+        crack_count: data.crack_count,
+        engine: data.engine,
+        reason: data.reason,
+        action: data.action,
+        weather_description: data.weather.description,
+        annotated_image_url: data.annotated_image_url,
+      });
+
+      if (insertError) {
+        setHistoryNote(`This scan was not saved to your history: ${insertError.message}`);
+      }
+    } catch (cause) {
+      setHistoryNote(
+        `This scan was not saved to your history: ${(cause as Error).message}`,
+      );
+    }
   }
 
   async function handleAnalyze() {
-    if (!scan || analyzing) return;
+    if (analyzing) return;
+
+    const problem = validationError();
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (!scan) return;
 
     setAnalyzing(true);
     setError(null);
+    setHistoryNote(null);
+    setResult(null);
 
     const body = new FormData();
     body.append("file", scan.file, scan.file.name);
+    body.append("structure_name", form.name.trim());
+    body.append("structure_type", form.type);
+    body.append("location", form.location.trim());
+    body.append("latitude", form.latitude.trim());
+    body.append("longitude", form.longitude.trim());
 
     try {
       const response = await fetch(`${API_BASE}/analyze`, { method: "POST", body });
@@ -421,9 +844,7 @@ export default function DashboardPage() {
 
       const data = (await response.json()) as AnalysisResult;
       setResult(data);
-      setAnalyzedAt(
-        `Today, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-      );
+      await saveScan(data);
     } catch (cause) {
       setResult(null);
       setError(
@@ -436,16 +857,12 @@ export default function DashboardPage() {
     }
   }
 
-  // Real verdict once an analysis lands, the sample verdict before that.
-  const priority = result ? toPriority(result.priority) : SAMPLE.priority;
-  const reason = result
-    ? result.reason || "The model returned no reason for this verdict."
-    : SAMPLE.reason;
-  const action = result
-    ? result.action || "The model returned no action for this verdict."
-    : SAMPLE.action;
-  const annotatedUrl = result ? assetUrl(result.annotated_image_url) : null;
-  const risk = RISK_STYLES[priority];
+  const phase = analyzing ? "Analyzing" : result ? "Complete" : "Idle";
+  const phaseTone = analyzing
+    ? "border-cyan-300/30 bg-cyan-400/10 text-cyan-200"
+    : result
+      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+      : "border-white/15 bg-white/5 text-slate-300";
 
   return (
     <>
@@ -460,36 +877,49 @@ export default function DashboardPage() {
           <div>
             <h1 className="text-lg font-semibold text-white sm:text-xl">Command Center</h1>
             <p className="max-w-xs truncate text-xs text-slate-400">
-              {scan?.file.name ?? SAMPLE.asset}
+              {form.name.trim() || "No structure selected"}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-slate-300">
+          <span
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] ${phaseTone}`}
+          >
             <span className="relative flex size-1.5">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400/80" />
-              <span className="relative inline-flex size-1.5 rounded-full bg-emerald-400" />
+              {analyzing ? (
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-cyan-300/80" />
+              ) : null}
+              <span
+                className={`relative inline-flex size-1.5 rounded-full ${
+                  analyzing ? "bg-cyan-300" : result ? "bg-emerald-400" : "bg-slate-500"
+                }`}
+              />
             </span>
-            Live inspection
+            {phase}
           </span>
           <span className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-slate-400">
-            {analyzedAt ?? "No scan yet"}
+            {result ? formatStamp(result.timestamp) : "No scan yet"}
           </span>
         </div>
       </header>
 
       <main className="relative z-10 w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-        <UploadZone file={scan?.file ?? null} onFile={handleFile} />
+        <div className="grid gap-4">
+          <StructureFormFields value={form} onChange={setForm} disabled={analyzing} />
+          <UploadZone file={scan?.file ?? null} onFile={handleFile} disabled={analyzing} />
+        </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-slate-500">
-            {scan ? (
+            {analyzing ? (
+              "Running YOLOv8 over four quadrants, then the rules engine…"
+            ) : scan ? (
               <>
                 Ready to inspect <span className="text-slate-300">{scan.file.name}</span>.
               </>
             ) : (
-              "Drop a frame above to enable analysis."
+              "Fill in the structure, drop a frame, then run the analysis."
             )}
           </p>
 
@@ -504,7 +934,7 @@ export default function DashboardPage() {
             ) : (
               <ScanLine aria-hidden className="size-4" />
             )}
-            {analyzing ? "Analyzing…" : "Analyze"}
+            {analyzing ? "Analyzing…" : "Analyze frame"}
           </button>
         </div>
 
@@ -517,68 +947,42 @@ export default function DashboardPage() {
           </p>
         ) : null}
 
+        {historyNote ? (
+          <p
+            role="status"
+            className="mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-200"
+          >
+            {historyNote}
+          </p>
+        ) : null}
+
         <motion.section
           variants={panel}
           initial="hidden"
           animate="show"
           className="mt-6 grid gap-5 lg:grid-cols-2"
         >
-          {/* Left: the frame that was inspected, annotated once the API answers */}
+          {/* Left: the frame that was inspected, boxed once the API answers */}
           <motion.div variants={item} className="min-w-0">
-            <PreviewPanel
-              file={scan?.file ?? null}
-              previewUrl={scan?.url ?? null}
-              annotatedUrl={annotatedUrl}
-              analyzing={analyzing}
-            />
+            <PreviewPanel scan={scan} result={result} analyzing={analyzing} />
           </motion.div>
 
           {/* Right: gauge, weather and the written verdict */}
           <div className="grid min-w-0 content-start gap-5">
-            <motion.div
-              variants={item}
-              className="rounded-2xl border border-white/20 bg-white/10 p-5 backdrop-blur-lg"
-            >
-              <h2 className="text-[11px] font-medium tracking-[0.18em] text-slate-400 uppercase">
-                Risk assessment
-              </h2>
-
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">
-                <RiskGauge priority={priority} size={190} />
-
-                <dl className="min-w-36 flex-1 space-y-3 text-xs">
-                  <div>
-                    <dt className="text-slate-500">Priority</dt>
-                    <dd className="mt-1">
-                      <span
-                        className={`inline-block rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-[0.14em] uppercase ${risk.badge}`}
-                      >
-                        {priority}
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Frame</dt>
-                    <dd className="mt-0.5 truncate text-sm font-medium text-white">
-                      {scan?.file.name ?? "Reference frame"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Analyzed</dt>
-                    <dd className="mt-0.5 text-sm font-medium text-white">
-                      {analyzedAt ?? "—"}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </motion.div>
-
+            <RiskPanel result={result} />
             <WeatherPanel weather={result?.weather ?? null} />
-            <FindingsPanel reason={reason} action={action} />
+            {result ? (
+              <FindingsPanel result={result} />
+            ) : (
+              <EmptyCard
+                title="Reason & action"
+                icon={<Wrench className="size-5" />}
+                text="The engine's reasoning and recommended action appear here once a frame has been scored."
+              />
+            )}
           </div>
         </motion.section>
       </main>
     </>
   );
-
 }

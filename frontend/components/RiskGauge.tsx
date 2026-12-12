@@ -59,6 +59,11 @@ const SWEEP_SECONDS = 1.4;
 
 type RiskGaugeProps = {
   priority: Priority;
+  /**
+   * The real 0-100 score from the API. When omitted the ring falls back to the
+   * nominal fill for the level, which is what the badge alone can tell us.
+   */
+  score?: number;
   /** Outer diameter in pixels. */
   size?: number;
   /** Ring thickness in pixels. */
@@ -68,32 +73,34 @@ type RiskGaugeProps = {
 
 export default function RiskGauge({
   priority,
+  score,
   size = 220,
   thickness = 16,
   className,
 }: RiskGaugeProps) {
   const reduceMotion = useReducedMotion();
   const { color, fill, text } = RISK_STYLES[priority];
+  const value = score ?? fill;
 
   // The radius runs through the middle of the stroke, so the glow is never clipped.
   const radius = (size - thickness) / 2;
   const circumference = 2 * Math.PI * radius;
-  const offset = circumference * (1 - fill / 100);
+  const offset = circumference * (1 - value / 100);
 
   // The number counts up in step with the ring. The motion value owns the
   // animation; state only receives the rounded value it needs to print.
-  const score = useMotionValue(0);
+  const dial = useMotionValue(0);
   const [display, setDisplay] = useState(0);
-  useMotionValueEvent(score, "change", (value) => setDisplay(Math.round(value)));
+  useMotionValueEvent(dial, "change", (current) => setDisplay(Math.round(current)));
 
   useEffect(() => {
     if (reduceMotion) {
-      score.set(fill);
+      dial.set(value);
       return;
     }
-    const controls = animate(score, fill, { duration: SWEEP_SECONDS, ease: EASE });
+    const controls = animate(dial, value, { duration: SWEEP_SECONDS, ease: EASE });
     return () => controls.stop();
-  }, [fill, reduceMotion, score]);
+  }, [value, reduceMotion, dial]);
 
   return (
     <motion.div
@@ -117,7 +124,7 @@ export default function RiskGauge({
         width={size}
         height={size}
         role="img"
-        aria-label={`${priority} risk, ${fill} out of 100`}
+        aria-label={`${priority} risk, ${value} out of 100`}
         className="relative -rotate-90"
       >
         {/* Track */}
