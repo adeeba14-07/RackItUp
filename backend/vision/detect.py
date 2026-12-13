@@ -23,7 +23,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 from PIL import Image, ImageOps
 
 # The exported model sits beside this script, so it works no matter where the
@@ -67,11 +66,19 @@ _session: ort.InferenceSession | None = None
 
 
 def load_model() -> ort.InferenceSession:
-    """Load ``best.onnx`` once and reuse it for every later call."""
+    """Load ``best.onnx`` once and reuse it for every later call.
+
+    Neither the graph nor ``onnxruntime`` itself is touched until the first
+    analysis. Importing the runtime alone keeps ~30 MB resident, and a process
+    that has only answered ``/health`` should not pay that; the session is kept
+    in ``_session`` so every later call reuses it.
+    """
     global _session
     if _session is None:
         if not MODEL_PATH.is_file():
             raise FileNotFoundError(f"ONNX model not found: {MODEL_PATH}")
+        import onnxruntime as ort
+
         _session = ort.InferenceSession(
             str(MODEL_PATH),
             providers=["CPUExecutionProvider"],
