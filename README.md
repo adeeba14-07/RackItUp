@@ -1,22 +1,14 @@
 # 🏗️ CrackSight
+
 ### See the Unseen. Secure the Structure.
 
-**CrackSight** is an AI-powered infrastructure inspection and risk assessment platform designed to detect structural cracks, evaluate environmental conditions, and prioritize maintenance based on potential failure risks.
+**CrackSight** is an AI-powered infrastructure inspection and risk assessment platform designed to detect structural cracks, analyze environmental conditions, and prioritize maintenance based on potential failure risks.
 
 By combining computer vision, real-time weather intelligence, and AI-powered risk analysis, CrackSight helps engineers identify critical structural issues and make informed maintenance decisions.
 
-<p align="center">
-  <a href="https://crack-sight.vercel.app">🌐 Live Demo</a> •
-  <a href="https://cracksight-7gtt.onrender.com/docs">⚙️ Backend API</a>
-</p>
+\<p align="center">   \<a href="[https://crack-sight.vercel.app](https://crack-sight.vercel.app)">🌐 Live Demo\</a> •   \<a href="[https://cracksight-7gtt.onrender.com/docs](https://cracksight-7gtt.onrender.com/docs)">⚙️ Backend API\</a> \</p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Next.js-15-black?style=for-the-badge&logo=next.js" alt="Next.js"/>
-  <img src="https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi" alt="FastAPI"/>
-  <img src="https://img.shields.io/badge/YOLOv8-Ultralytics-blue?style=for-the-badge" alt="YOLOv8"/>
-  <img src="https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase"/>
-  <img src="https://img.shields.io/badge/Adaption_AI-Purple?style=for-the-badge" alt="Adaption AI"/>
-</p>
+\<p align="center">   \<img src="[https://img.shields.io/badge/Next.js-15-black?style=for-the-badge&logo=next.js](https://img.shields.io/badge/Next.js-15-black?style=for-the-badge\&logo=next.js)" alt="Next.js"/>   \<img src="[https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge\&logo=fastapi)" alt="FastAPI"/>   \<img src="[https://img.shields.io/badge/YOLOv8-Ultralytics-blue?style=for-the-badge](https://img.shields.io/badge/YOLOv8-Ultralytics-blue?style=for-the-badge)" alt="YOLOv8"/>   \<img src="[https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge\&logo=supabase\&logoColor=white)" alt="Supabase"/>   \<img src="[https://img.shields.io/badge/Adaption_AI-Purple?style=for-the-badge](https://img.shields.io/badge/Adaption_AI-Purple?style=for-the-badge)" alt="Adaption AI"/> \</p>
 
 ---
 
@@ -25,6 +17,7 @@ By combining computer vision, real-time weather intelligence, and AI-powered ris
 Infrastructure such as bridges, flyovers, roads, and buildings is constantly exposed to environmental and physical stress.
 
 Factors such as:
+
 - Heavy rainfall and moisture.
 - Extreme temperatures.
 - Continuous traffic loads.
@@ -40,113 +33,205 @@ Traditional inspection methods often require significant time, manual effort, an
 
 CrackSight provides an intelligent infrastructure triage system that combines computer vision, weather information, and AI-based reasoning.
 
-Users can upload an image or video of a structure or capture an image using their device camera.
+Users can:
+
+- Upload an image of a structure.
+- Upload a short video for frame-based analysis.
+- Capture an image directly using their device camera.
 
 The system processes the input through three major stages:
 
 1. **Crack Detection:** YOLOv8 identifies visible structural cracks using an enhanced image-processing and detection pipeline.
-2. **Environmental Analysis:** Real-time weather information provides additional context about environmental stressors.
+2. **Environmental Analysis:** Weather information provides additional context about environmental stressors.
 3. **Risk Assessment:** A rules-based engine and Adaption AI provide risk prioritization, explanations, and recommended actions.
 
-The final result helps users understand the severity of detected damage and prioritize inspections.
+The final result helps users understand detected damage and prioritize inspections.
 
 ---
 
 ## ✨ Key Features
 
 ### 🔍 AI-Powered Crack Detection
+
 - Detects structural cracks using a custom-trained YOLOv8 model.
 - Uses a 9-tile overlapping detection approach.
 - Applies gamma correction to improve visibility in darker regions.
 - Displays detected cracks with bounding boxes.
 
 ### 🎥 Multiple Input Options
+
 - Upload structural images.
-- Upload short video clips for frame-based analysis.
+- Upload short video clips.
+- Extract the first frame of a video for analysis.
 - Capture images directly using a live camera.
 
 ### 🧠 Intelligent Risk Assessment
+
 - Deterministic rules-based risk evaluation.
 - Advanced AI-based analysis using a custom-trained Adaption AI model.
-- Provides Low, Medium, High, and Urgent priority levels through the fast triage engine.
-- Generates understandable risk explanations and recommended actions.
+- Four priority levels: Low, Medium, High, and Urgent.
+- Understandable risk explanations and recommended actions.
 
 ### 🌦️ Real-Time Weather Intelligence
+
 - Integrates Open-Meteo weather data.
 - Considers temperature, humidity, and rainfall.
 - Adds environmental context to structural risk assessment.
 
-### 📊 User Dashboard
-- Secure authentication using Supabase.
+### 📊 Secure User Dashboard
+
+- Supabase authentication.
 - Google and email login support.
 - Private scan history.
 - Access to previously generated inspection results.
 
 ### 📄 Inspection Reports
+
 - View detailed scan results.
 - Access risk assessment information.
 - Generate and export inspection reports.
 
 ### 📱 Responsive Interface
+
 - Modern glassmorphism-inspired design.
 - Smooth animations and interactive components.
-- Optimized for desktop and mobile devices.
+- Responsive desktop and mobile experience.
 
 ---
 
 ## ⚙️ System Architecture
 
-CrackSight follows a frontend-backend architecture.
+CrackSight follows a modular frontend-backend architecture connecting computer vision, weather intelligence, and AI-powered risk assessment.
 
-```text
-                 USER
-                   |
-                   v
-       Next.js Frontend Application
-                   |
-          Image / Video / Camera
-                   |
-                   v
-           FastAPI Backend
-                   |
-                   v
-          Image Preprocessing
-          (Gamma Correction)
-                   |
-                   v
-          9-Tile YOLOv8 Detection
-                   |
-                   v
-          Crack Detection Results
-                   |
-          +--------+---------+
-          |                  |
-          v                  v
-    Weather Analysis    Risk Assessment
-     (Open-Meteo)       (Rules Engine)
-          |                  |
-          +--------+---------+
-                   |
-                   v
-            Priority Result
-                   |
-          +--------+---------+
-          |                  |
-          v                  v
-       Fast Triage       Advanced AI
-       Assessment       (Adaption AI)
-          |                  |
-          +--------+---------+
-                   |
-                   v
-          Inspection Results
-                   |
-                   v
-           Supabase Database
-                   |
-                   v
-             User Dashboard
+The following diagram illustrates the complete system workflow.
+
+```mermaid
+flowchart TD
+    A(["👤 USER"]) --> B["Next.js 15 Frontend"]
+
+    B --> C{"Input Collection"}
+
+    C --> D["Image Upload"]
+    C --> E["Video Upload"]
+    C --> F["Live Camera Capture"]
+
+    D --> G["FastAPI Backend"]
+    E --> G
+    F --> G
+
+    G --> H["Frame Extraction / Image Loading"]
+
+    H --> I["Image Preprocessing<br/>OpenCV Gamma Correction"]
+
+    I --> J["9-Tile Image Division"]
+
+    J --> K["YOLOv8 Crack Detection"]
+
+    K --> L["Merge Bounding Boxes<br/>and Detection Results"]
+
+    L --> M["Crack Analysis Results"]
+
+    M --> N["Environmental Analysis<br/>Open-Meteo"]
+
+    M --> O["Rules-Based Risk Engine"]
+
+    N --> P["Risk Context"]
+    O --> P
+
+    P --> Q["Fast Triage Result"]
+
+    Q --> R["Priority Classification<br/>Low / Medium / High / Urgent"]
+
+    Q -.-> S["Advanced AI Analysis<br/>Adaption AI Studio"]
+
+    S -.-> T["Detailed AI Risk Interpretation"]
+
+    R --> U["Inspection Results"]
+    T --> U
+
+    U --> V["Next.js Dashboard"]
+
+    V <--> W[("Supabase<br/>Authentication & PostgreSQL")]
+
+    U --> X["Inspection Reports"]
+
+    style A fill:#dbeafe,stroke:#2563eb,color:#111827
+    style B fill:#dbeafe,stroke:#2563eb,color:#111827
+    style G fill:#dcfce7,stroke:#16a34a,color:#111827
+    style K fill:#ede9fe,stroke:#7c3aed,color:#111827
+    style O fill:#fef3c7,stroke:#d97706,color:#111827
+    style S fill:#f3e8ff,stroke:#9333ea,color:#111827
+    style W fill:#ccfbf1,stroke:#0f766e,color:#111827
+    style U fill:#dbeafe,stroke:#2563eb,color:#111827
 ```
+
+### Architecture Overview
+
+| Component        | Responsibility                                         |
+| ---------------- | ------------------------------------------------------ |
+| Next.js Frontend | User interface, uploads, camera capture, and dashboard |
+| FastAPI Backend  | API handling and processing workflow                   |
+| OpenCV           | Image enhancement and gamma correction                 |
+| YOLOv8           | Structural crack detection                             |
+| Open-Meteo       | Weather information                                    |
+| Rules Engine     | Deterministic risk assessment                          |
+| Adaption AI      | Advanced infrastructure risk reasoning                 |
+| Supabase         | Authentication and scan history                        |
+| Vercel & Render  | Application deployment                                 |
+
+---
+
+## 🔄 How CrackSight Works
+
+The application follows a structured processing pipeline.
+
+### Step 1: User Input
+
+The user uploads an image, uploads a video, or captures an image using the live camera.
+
+For video uploads, the first frame is extracted for analysis.
+
+### Step 2: Image Preprocessing
+
+The FastAPI backend receives the image and performs preprocessing.
+
+Gamma correction is applied using OpenCV to improve visibility in darker regions.
+
+### Step 3: Crack Detection
+
+The enhanced image passes through the custom-trained YOLOv8 model.
+
+The 9-tile approach processes smaller image sections independently to help identify cracks that may be difficult to detect in a resized full image.
+
+### Step 4: Weather Analysis
+
+The application retrieves weather information using Open-Meteo.
+
+Parameters include:
+
+- Temperature.
+- Relative humidity.
+- Rainfall.
+
+This information provides environmental context for the risk assessment.
+
+### Step 5: Risk Assessment
+
+The rules engine evaluates the available crack and environmental information.
+
+It generates a risk priority, score, explanation, and recommended action.
+
+### Step 6: Advanced AI Analysis
+
+Users can optionally use the Adaption AI integration for deeper risk reasoning.
+
+The application prepares the scan context, copies it, and opens Adaption Studio for further analysis.
+
+### Step 7: Results and Dashboard
+
+The user can view inspection results and access saved scan history through the dashboard.
+
+Supabase manages authentication and database storage.
 
 ---
 
@@ -156,9 +241,9 @@ CrackSight follows a frontend-backend architecture.
 
 CrackSight uses a custom-trained YOLOv8 model to identify cracks in structural images.
 
-**Challenge:**
+**The Challenge**
 
-When a large image is resized to the standard model input dimensions, small cracks may lose important visual details.
+When a large image is resized to the standard model input dimensions, smaller cracks may lose important visual details.
 
 **Our Approach: 9-Tile Detection**
 
@@ -166,7 +251,7 @@ Instead of analyzing the entire image only once, CrackSight divides it into a 3 
 
 Each tile is independently processed by the YOLOv8 model. The detected bounding boxes are then mapped back to the original image coordinates and combined.
 
-**Detection Pipeline:**
+**Detection Pipeline**
 
 1. Load the uploaded image.
 2. Apply gamma correction using OpenCV.
@@ -206,16 +291,20 @@ CrackSight uses two complementary approaches for risk analysis.
 A deterministic rules engine evaluates available crack severity and environmental information to generate an immediate risk assessment.
 
 It provides:
+
 - Risk priority.
 - Risk score.
 - Explanation.
 - Recommended action.
 
 Priority categories:
-- Low
-- Medium
-- High
-- Urgent
+
+| Priority | Description                               |
+| -------- | ----------------------------------------- |
+| Low      | Lower-priority inspection                 |
+| Medium   | Requires monitoring and attention         |
+| High     | Requires prompt inspection                |
+| Urgent   | Requires immediate professional attention |
 
 **Advanced Analysis – Adaption AI**
 
@@ -253,35 +342,35 @@ Used the trained model to explore more detailed infrastructure risk interpretati
 
 The training workflow reported a **41.7% improvement in data quality**.
 
-*Note: This figure refers to the reported data-quality improvement in the training workflow, not a measured improvement in real-world crack detection accuracy.*
+*This figure refers to the reported data-quality improvement in the training workflow, not a measured improvement in real-world crack detection accuracy.*
 
 ---
 
 ## 🛠️ Technology Stack
 
-| Layer | Technology | Purpose |
-|---|---|---|
-| Frontend | Next.js 15 | User interface and application routing |
-| Styling | Tailwind CSS | Responsive styling |
-| Animations | Framer Motion | Interactive animations |
-| Backend | FastAPI | API development and backend processing |
-| Programming Language | Python 3.10 | Backend logic and image processing |
-| Computer Vision | YOLOv8 | Structural crack detection |
-| Image Processing | OpenCV | Gamma correction and image preprocessing |
-| AI Training | Adaption AI | Custom LoRA model training |
-| Database | Supabase PostgreSQL | Scan history and data storage |
-| Authentication | Supabase Auth | Secure user authentication |
-| Weather API | Open-Meteo | Real-time weather information |
-| Frontend Deployment | Vercel | Application hosting |
-| Backend Deployment | Render | API hosting |
-| AI Development | OxCode Agent | Development and code assistance |
+| Layer                | Technology          | Purpose                                  |
+| -------------------- | ------------------- | ---------------------------------------- |
+| Frontend             | Next.js 15          | User interface and application routing   |
+| Styling              | Tailwind CSS        | Responsive styling                       |
+| Animations           | Framer Motion       | Interactive animations                   |
+| Backend              | FastAPI             | API development and backend processing   |
+| Programming Language | Python 3.10         | Backend logic and image processing       |
+| Computer Vision      | YOLOv8              | Structural crack detection               |
+| Image Processing     | OpenCV              | Gamma correction and image preprocessing |
+| AI Training          | Adaption AI         | Custom LoRA model training               |
+| Database             | Supabase PostgreSQL | Scan history and data storage            |
+| Authentication       | Supabase Auth       | User authentication                      |
+| Weather API          | Open-Meteo          | Weather information                      |
+| Frontend Deployment  | Vercel              | Application hosting                      |
+| Backend Deployment   | Render              | API hosting                              |
+| AI Development       | OxCode Agent        | Development and code assistance          |
 
 ---
 
 ## 📂 Project Structure
 
 ```text
-CrackSight/
+RackItUp/
 │
 ├── backend/
 │   ├── main.py
@@ -295,16 +384,13 @@ CrackSight/
 │
 ├── frontend/
 │   ├── app/
-│   │   ├── landing/
-│   │   ├── login/
-│   │   ├── signup/
-│   │   └── dashboard/
-│   │
 │   ├── components/
 │   ├── lib/
 │   ├── public/
 │   ├── tailwind.config.ts
 │   └── package.json
+│
+├── cracksight-landing/
 │
 ├── supabase/
 │   └── migrations/
@@ -318,14 +404,14 @@ CrackSight/
 
 ## 🚀 Live Deployment
 
-| Component | Deployment |
-|---|---|
-| Frontend | [CrackSight Live Application](https://crack-sight.vercel.app) |
-| Backend | [FastAPI Backend](https://cracksight-7gtt.onrender.com/docs) |
+| Component                 | Link                                                            |
+| ------------------------- | --------------------------------------------------------------- |
+| Frontend Application      | [CrackSight Live Demo](https://crack-sight.vercel.app)          |
+| Backend API Documentation | [FastAPI Swagger UI](https://cracksight-7gtt.onrender.com/docs) |
 
 ---
 
-## 💻 Local Installation and Setup
+## 💻 Installation and Setup
 
 Follow these instructions to run CrackSight locally.
 
@@ -381,13 +467,7 @@ Install the dependencies:
 pip install -r requirements.txt
 ```
 
-Create a `.env` file inside the backend directory and configure the required environment variables.
-
-Example:
-
-```env
-OPENWEATHER_API_KEY=your_api_key
-```
+Create a `.env` file inside the backend directory and configure the environment variables required by the backend integrations.
 
 Run the FastAPI server:
 
@@ -477,8 +557,8 @@ See the [LICENSE](LICENSE) file for details.
 
 ---
 
-<p align="center">
-  <b>CrackSight — See the Unseen. Secure the Structure.</b>
-  <br/><br/>
-  <i>"Every crack tells a story before the structure does."</i>
-</p>
+\<p align="center">
+&#x20; \<b>CrackSight — See the Unseen. Secure the Structure.\</b>
+&#x20; \<br/>\<br/>
+&#x20; \<i>"Every crack tells a story before the structure does."\</i>
+\</p>
