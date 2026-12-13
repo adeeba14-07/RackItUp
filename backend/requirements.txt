@@ -1,9 +1,20 @@
+# Runtime dependencies for the Render deployment.
+#
+# torch, torchvision and ultralytics are deliberately absent. Inference runs on
+# the exported best.onnx through onnxruntime, and torch alone keeps several
+# hundred megabytes resident, which is what pushed the free instance over its
+# memory ceiling. Re-adding ultralytics here would drag torch back in as a
+# transitive dependency and bring the OOM back with it.
+#
+# Only needed to re-export the weights (yolo export model=best.pt format=onnx),
+# which is a one-off on a dev machine, not a deploy step.
+
 fastapi
 uvicorn
 python-multipart
-ultralytics
+onnxruntime
 opencv-python-headless
+pillow
+numpy
 requests
 adaption
-torch --index-url https://download.pytorch.org/whl/cpu
-torchvision --index-url https://download.pytorch.org/whl/cpu

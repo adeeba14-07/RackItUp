@@ -1,4 +1,9 @@
-"""Crack detection with a YOLOv8 model.
+"""Crack detection with a YOLOv8 model exported to ONNX.
+
+Inference runs through ``onnxruntime`` on the CPU. PyTorch and the ultralytics
+runtime are deliberately not part of the deployment: torch alone keeps several
+hundred megabytes resident, which is what pushed the free Render instance over
+its memory ceiling and killed ``/analyze`` mid-request.
 
 Every image is split into four overlapping quadrants before inference, because
 the model was trained on close-ups and misses cracks in wide shots. The boxes
@@ -6,9 +11,9 @@ from all quadrants are mapped back to the original image and returned combined.
 
 Run this file directly to try the model on a single image:
 
-    python vision/detect.py path\\to\\image.jpg
+    python backend/vision/detect.py path\\to\\image.jpg
 
-With no argument it falls back to the first image it finds next to ``best.pt``.
+With no argument it falls back to the first image it finds next to ``best.onnx``.
 """
 
 from __future__ import annotations
@@ -16,18 +21,33 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
+import onnxruntime as ort
 from PIL import Image, ImageOps
-from ultralytics import YOLO
 
-# The weights sit beside this script, so it works no matter where it is run from.
-MODEL_PATH = Path(__file__).resolve().parent / "best.pt"
+# The exported model sits beside this script, so it works no matter where the
+# process is started from.
+MODEL_PATH = Path(__file__).resolve().parent / "best.onnx"
+
+# The graph was exported for a fixed 640x640 input.
+INPUT_SIZE = 640
+
+# Ultralytics pads the letterboxed image with this grey so the network never
+# mistakes padding for real pixels. The ONNX graph was exported from that
+# pipeline, so the same value has to be used here.
+PAD_VALUE = 114
 
 # Detections below this confidence are dropped. The model was trained on
 # close-ups, so a low bar makes it guess on wide shots — boxes over sky, water
 # and railings — and those phantom cracks swing the severity buckets. 0.35 keeps
 # the boxes the model is actually sure about.
 CONFIDENCE_THRESHOLD = 0.35
+
+# The ONNX graph returns raw predictions, so the duplicate boxes that ultralytics
+# used to suppress after inference have to be suppressed here. 0.7 is the value
+# ultralytics applies by default, so the output matches the .pt model.
+NMS_IOU = 0.7
 
 # Each quadrant covers half the image plus this much shared overlap, so a crack
 # lying on a quadrant border is still fully inside at least one crop.
@@ -39,17 +59,24 @@ DEDUPE_IOU = 0.5
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 
-_model: YOLO | None = None
+# The .pt checkpoint carried its label table; an ONNX graph has none, so the name
+# is spelled out. This is a single-class model: every box is a crack.
+CLASS_NAMES = ("cracks",)
+
+_session: ort.InferenceSession | None = None
 
 
-def load_model() -> YOLO:
-    """Load ``best.pt`` once and reuse it for every later call."""
-    global _model
-    if _model is None:
+def load_model() -> ort.InferenceSession:
+    """Load ``best.onnx`` once and reuse it for every later call."""
+    global _session
+    if _session is None:
         if not MODEL_PATH.is_file():
-            raise FileNotFoundError(f"YOLOv8 weights not found: {MODEL_PATH}")
-        _model = YOLO(str(MODEL_PATH))
-    return _model
+            raise FileNotFoundError(f"ONNX model not found: {MODEL_PATH}")
+        _session = ort.InferenceSession(
+            str(MODEL_PATH),
+            providers=["CPUExecutionProvider"],
+        )
+    return _session
 
 
 def _quadrant_windows(width: int, height: int, overlap: float) -> list[tuple[int, int, int, int]]:
@@ -81,6 +108,114 @@ def _iou(a: list[float], b: list[float]) -> float:
     return intersection / union if union > 0.0 else 0.0
 
 
+def _nms(boxes: np.ndarray, scores: np.ndarray, iou_threshold: float) -> list[int]:
+    """Indices of the boxes to keep, greedy by descending score."""
+    order = np.argsort(scores)[::-1]
+    keep: list[int] = []
+    while order.size > 0:
+        best = int(order[0])
+        keep.append(best)
+        if order.size == 1:
+            break
+        rest = order[1:]
+        overlaps = np.array([_iou(boxes[best].tolist(), boxes[i].tolist()) for i in rest])
+        order = rest[overlaps < iou_threshold]
+    return keep
+
+
+def _letterbox(image: np.ndarray) -> tuple[np.ndarray, float, int, int]:
+    """Scale ``image`` into a ``INPUT_SIZE`` square, padding the shorter side.
+
+    Returns the padded RGB canvas plus the scale and padding offsets that turn a
+    box in network coordinates back into crop pixels.
+    """
+    height, width = image.shape[:2]
+    scale = min(INPUT_SIZE / width, INPUT_SIZE / height)
+    resized_w = max(1, round(width * scale))
+    resized_h = max(1, round(height * scale))
+    if (resized_w, resized_h) == (width, height):
+        resized = image
+    else:
+        # cv2's bilinear kernel is the one the training pipeline used, so the
+        # pixels reaching the graph match what the .pt model was fed.
+        resized = cv2.resize(image, (resized_w, resized_h), interpolation=cv2.INTER_LINEAR)
+
+    canvas = np.full((INPUT_SIZE, INPUT_SIZE, 3), PAD_VALUE, dtype=np.uint8)
+    pad_x = round((INPUT_SIZE - resized_w) / 2 - 0.1)
+    pad_y = round((INPUT_SIZE - resized_h) / 2 - 0.1)
+    canvas[pad_y : pad_y + resized_h, pad_x : pad_x + resized_w] = resized
+    return canvas, scale, pad_x, pad_y
+
+
+def _detect_in_crop(
+    session: ort.InferenceSession,
+    crop: np.ndarray,
+    conf: float,
+    left: int,
+    top: int,
+    width: int,
+    height: int,
+) -> list[dict]:
+    """Run one crop through the graph and return its detections in image pixels."""
+    canvas, scale, pad_x, pad_y = _letterbox(crop)
+
+    # RGB, 0-1, NCHW — the layout the graph was exported with.
+    tensor = canvas.astype(np.float32) / 255.0
+    tensor = np.ascontiguousarray(tensor.transpose(2, 0, 1)[None, ...])
+
+    input_name = session.get_inputs()[0].name
+    predictions = np.asarray(session.run(None, {input_name: tensor})[0])
+    if predictions.ndim == 3:
+        predictions = predictions[0]
+    # Exported as (4 + classes, anchors); a transposed graph would be the reverse.
+    if predictions.shape[0] > predictions.shape[1]:
+        predictions = predictions.T
+
+    class_scores = predictions[4:]
+    class_ids = class_scores.argmax(axis=0)
+    confidences = class_scores.max(axis=0)
+
+    keep = confidences >= conf
+    if not keep.any():
+        return []
+
+    # The graph emits centre-x, centre-y, width, height; convert to corners.
+    centres = predictions[:4, keep].T
+    confidences = confidences[keep]
+    class_ids = class_ids[keep]
+
+    boxes = np.empty_like(centres)
+    boxes[:, 0] = centres[:, 0] - centres[:, 2] / 2
+    boxes[:, 1] = centres[:, 1] - centres[:, 3] / 2
+    boxes[:, 2] = centres[:, 0] + centres[:, 2] / 2
+    boxes[:, 3] = centres[:, 1] + centres[:, 3] / 2
+
+    detections: list[dict] = []
+    for index in _nms(boxes, confidences, NMS_IOU):
+        x1, y1, x2, y2 = boxes[index]
+        # Undo the letterbox, then shift from crop pixels into image pixels.
+        # Crops keep the original scale, so no resampling error creeps in.
+        x1 = (x1 - pad_x) / scale + left
+        y1 = (y1 - pad_y) / scale + top
+        x2 = (x2 - pad_x) / scale + left
+        y2 = (y2 - pad_y) / scale + top
+        class_id = int(class_ids[index])
+        detections.append(
+            {
+                "bbox": [
+                    round(min(max(x1, 0.0), width), 2),
+                    round(min(max(y1, 0.0), height), 2),
+                    round(min(max(x2, 0.0), width), 2),
+                    round(min(max(y2, 0.0), height), 2),
+                ],
+                "confidence": round(float(confidences[index]), 4),
+                "class_id": class_id,
+                "class_name": CLASS_NAMES[class_id] if class_id < len(CLASS_NAMES) else f"class_{class_id}",
+            }
+        )
+    return detections
+
+
 def _dedupe(detections: list[dict], iou_threshold: float = DEDUPE_IOU) -> list[dict]:
     """Drop the lower-confidence copy of a crack that two overlapping quadrants both reported."""
     kept: list[dict] = []
@@ -101,7 +236,7 @@ def detect_cracks(
     overlap: float = OVERLAP,
     dedupe: bool = True,
 ) -> list[dict]:
-    """Run YOLOv8 over four overlapping quadrants and return the combined crack detections.
+    """Run the ONNX model over four overlapping quadrants and return the combined crack detections.
 
     The image is split into top-left, top-right, bottom-left and bottom-right
     crops that share ``overlap`` of the image, every crop is run through the
@@ -120,7 +255,7 @@ def detect_cracks(
                 "bbox": [x1, y1, x2, y2],   # original-image pixels, top-left / bottom-right
                 "confidence": 0.1,         # 0.0 - 1.0
                 "class_id": 0,
-                "class_name": "crack",
+                "class_name": "cracks",
             }
 
         The list is empty when nothing is found.
@@ -129,38 +264,17 @@ def detect_cracks(
     if not image_path.is_file():
         raise FileNotFoundError(f"Image not found: {image_path}")
 
-    model = load_model()
+    session = load_model()
 
     with Image.open(image_path) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGB")
     width, height = image.size
 
-    windows = _quadrant_windows(width, height, overlap)
-    # ultralytics expects BGR numpy arrays, so flip the RGB channels of each crop.
-    crops = [np.ascontiguousarray(np.asarray(image.crop(window))[:, :, ::-1]) for window in windows]
-
     detections: list[dict] = []
-    for (left, top, _, _), result in zip(windows, model.predict(source=crops, conf=conf, verbose=False)):
-        names = result.names
-        for box in result.boxes:
-            x1, y1, x2, y2 = box.xyxy[0].tolist()
-            class_id = int(box.cls[0])
-            class_name = names[class_id] if isinstance(names, (list, tuple)) else names.get(class_id, str(class_id))
-            detections.append(
-                {
-                    # Crops keep the original scale, so shifting by the crop
-                    # origin turns crop coordinates back into image coordinates.
-                    "bbox": [
-                        round(min(max(x1 + left, 0.0), width), 2),
-                        round(min(max(y1 + top, 0.0), height), 2),
-                        round(min(max(x2 + left, 0.0), width), 2),
-                        round(min(max(y2 + top, 0.0), height), 2),
-                    ],
-                    "confidence": round(float(box.conf[0]), 4),
-                    "class_id": class_id,
-                    "class_name": class_name,
-                }
-            )
+    for left, top, right, bottom in _quadrant_windows(width, height, overlap):
+        # PIL hands back RGB, which is the order the graph expects.
+        crop = np.asarray(image.crop((left, top, right, bottom)))
+        detections.extend(_detect_in_crop(session, crop, conf, left, top, width, height))
 
     return _dedupe(detections) if dedupe else detections
 
