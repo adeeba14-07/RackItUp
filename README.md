@@ -484,19 +484,6 @@ All critical infrastructure safety decisions must be verified by qualified profe
 
 ---
 
-## 👥 Meet the Team
-
-**Built with dedication during the Rack It Up 2026 – 48-Hour Hackathon.**
-
-| Team Member | Role |
-|---|---|
-| **Fokaiha Areeb** | Frontend Development, Integration & Deployment |
-| **Adeeba** | Adaption AI Training & Data Science |
-| **Azzam** | YOLOv8 Vision Model & Backend |
-| **Team Lead** | System Architecture & Rules Engine |
-
----
-
 ## 📜 License
 
 This project is licensed under the MIT License.
