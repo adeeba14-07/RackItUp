@@ -11,6 +11,12 @@ tile is roughly 38% of the frame, so a crack reaches the graph at close-up scale
 the boxes from all nine tiles are mapped back to the original image and returned
 combined.
 
+Before the split, the frame is flattened to greyscale and equalised with CLAHE
+(Contrast Limited Adaptive Histogram Equalisation). Wide and dark shots put most
+of their detail into a narrow band of grey levels, and a hairline crack is the
+first thing lost there; CLAHE re-spreads the local contrast so the crack keeps a
+clean edge when it reaches the graph.
+
 Run this file directly to try the model on a single image:
 
     python backend/vision/detect.py path\\to\\image.jpg
@@ -62,6 +68,15 @@ TILES_PER_AXIS = 3
 # Two tiles that see the same crack report nearly identical boxes; the
 # lower-confidence copy is dropped once their IoU reaches this value.
 DEDUPE_IOU = 0.5
+
+# CLAHE settings for the contrast pass run before tiling. The clip limit caps how
+# much contrast is invented in a flat region, so sensor noise is not stretched
+# into a false edge; 2.0 is the usual starting point for surface inspection. The
+# grid is how many regions the histogram is equalised over — 8x8 is OpenCV's
+# default, and small regions are what let a shadowed half of a frame brighten
+# without washing out the sunlit half.
+CLAHE_CLIP_LIMIT = 2.0
+CLAHE_GRID = (8, 8)
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 
@@ -274,11 +289,30 @@ def _decode_rgb(image_path: Path) -> np.ndarray:
         return np.asarray(ImageOps.exif_transpose(opened).convert("RGB"))
 
 
+def _enhance_contrast(frame: np.ndarray) -> np.ndarray:
+    """Lift faint cracks out of a wide or dark frame before it is tiled.
+
+    The frame is flattened to greyscale, equalised with CLAHE, then expanded back
+    to three channels in RGB order — the order the graph was exported with, and
+    the order every crop downstream assumes.
+
+    Greyscale is deliberate: a crack is a luminance edge, and dropping the colour
+    channels means the equalisation spends its whole range on the detail that
+    matters instead of splitting it across three correlated channels. The cost is
+    that a crack distinguished only by hue, such as rust bleeding from a joint,
+    loses that cue.
+    """
+    grey = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+    equalised = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_GRID).apply(grey)
+    return cv2.cvtColor(equalised, cv2.COLOR_GRAY2RGB)
+
+
 def detect_cracks(
     image_path: str | Path,
     conf: float = CONFIDENCE_THRESHOLD,
     overlap: float = OVERLAP,
     dedupe: bool = True,
+    enhance: bool = True,
 ) -> list[dict]:
     """Run the ONNX model over a 3x3 grid of overlapping tiles and return the combined detections.
 
@@ -292,6 +326,9 @@ def detect_cracks(
         conf: Minimum confidence for a detection to be kept.
         overlap: Fraction of a tile shared with its neighbour along each axis.
         dedupe: Drop boxes that two overlapping tiles reported for the same crack.
+        enhance: Run the greyscale + CLAHE pass before tiling. Turning it off
+            feeds the original colour frame, which is worth comparing against on
+            an image whose cracks are already high-contrast.
 
     Returns:
         A list with one dict per detected crack:
@@ -314,6 +351,12 @@ def detect_cracks(
     # One decode for the whole frame; the nine tiles are then cropped out of it
     # with OpenCV indexing, which is a numpy view rather than a second decode.
     frame = _decode_rgb(image_path)
+    # Enhancement runs on the whole frame, not per tile: CLAHE adapts to the
+    # regions it is given, so equalising each tile separately would give
+    # neighbouring tiles different brightness for the same stretch of wall and
+    # make the merged boxes disagree.
+    if enhance:
+        frame = _enhance_contrast(frame)
     height, width = frame.shape[:2]
 
     detections: list[dict] = []
