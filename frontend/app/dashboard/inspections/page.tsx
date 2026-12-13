@@ -54,12 +54,21 @@ function formatCaptured(timestamp: string) {
   });
 }
 
-/** How long ago the scan ran, for the second line of the Captured cell. */
-function ageOf(timestamp: string) {
+/**
+ * How long ago the scan ran, for the second line of the Captured cell.
+ *
+ * `now` is passed in rather than read here. Calling `Date.now()` inside a
+ * component's render is an unstable value — Next refuses to prerender it — so
+ * the caller supplies the clock once the page is running in the browser. Until
+ * then `now` is null and the age line is simply omitted.
+ */
+function ageOf(timestamp: string, now: number | null) {
+  if (now === null) return null;
+
   const then = new Date(timestamp).getTime();
   if (Number.isNaN(then)) return null;
 
-  const minutes = Math.floor((Date.now() - then) / 60_000);
+  const minutes = Math.floor((now - then) / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
 
@@ -73,6 +82,24 @@ export default function InspectionsPage() {
   const [state, setState] = useState<State>({ status: "loading" });
   // Bumping this re-runs the effect — that is what the retry and refresh buttons do.
   const [attempt, setAttempt] = useState(0);
+
+  /**
+   * The clock, read after mount instead of during render.
+   *
+   * `Date.now()` is an unstable value: Next cannot prerender a component that
+   * depends on it, and says so with "encountered the unstable value Date.now()
+   * while prerendering". Holding it in state keeps the first render
+   * deterministic, and the interval keeps "just now" honest while the page is
+   * left open.
+   */
+  const [now, setNow] = useState<number | null>(null);
+
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const load = useCallback(async () => {
     const supabase = createClient();
@@ -303,7 +330,7 @@ export default function InspectionsPage() {
                   </tr>
                 ) : (
                   scans.map((scan) => {
-                    const age = ageOf(scan.created_at);
+                    const age = ageOf(scan.created_at, now);
                     return (
                       <tr
                         key={scan.id}
