@@ -480,7 +480,7 @@ export default function LoginForm({
             Every crack tells a story before the structure does.
           </p>
           <p className="mt-3 max-w-sm text-sm text-slate-300/80">
-            YOLOv8 inspection across overlapping quadrants — hairline fractures caught
+            YOLOv8 inspection across overlapping tiles — hairline fractures caught
             before they become failures.
           </p>
         </div>

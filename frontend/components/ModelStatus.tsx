@@ -61,7 +61,7 @@ export default function ModelStatus() {
 
       <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
         {online && model
-          ? `${model.name} · ${model.quadrants}-quadrant sweep · conf ≥ ${model.confidence_threshold}`
+          ? `${model.name} · ${model.quadrants}-tile sweep · conf ≥ ${model.confidence_threshold}`
           : "The analysis API is not reachable. Start it with \"uvicorn backend.main:app --port 8000\"."}
       </p>
 

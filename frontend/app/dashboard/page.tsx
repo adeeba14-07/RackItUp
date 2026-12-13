@@ -38,7 +38,7 @@ const PRIORITY_LEVELS: Priority[] = ["Low", "Medium", "High", "Urgent"];
  * How long the dashboard waits for /analyze before giving up.
  *
  * A cold Render instance can spend the better part of a minute booting and
- * loading the YOLO weights, and the four-quadrant pass is slow on top of that.
+ * loading the YOLO weights, and the nine-tile pass is slow on top of that.
  * The browser's own patience is shorter than that, so the request carries an
  * explicit deadline instead of failing while the backend is still working.
  */
@@ -1040,7 +1040,7 @@ export default function DashboardPage() {
     body.append("structure_type", form.type);
     body.append("location", form.location.trim());
 
-    // A cold backend plus the four-quadrant YOLO pass can outlast the browser's
+    // A cold backend plus the nine-tile YOLO pass can outlast the browser's
     // default patience, so the request gets a deadline of its own.
     const controller = new AbortController();
     const deadline = window.setTimeout(() => controller.abort(), ANALYZE_TIMEOUT_MS);
@@ -1170,7 +1170,7 @@ export default function DashboardPage() {
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-slate-500">
             {analyzing ? (
-              "Running YOLOv8 over four quadrants, then the rules engine…"
+              "Running YOLOv8 over nine tiles, then the rules engine…"
             ) : scan ? (
               <>
                 Ready to inspect <span className="text-slate-300">{scan.file.name}</span>.

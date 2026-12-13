@@ -8,8 +8,8 @@ Run it from the repository root:
 
     uvicorn backend.main:app --reload --port 8000
 
-The upload is inspected by ``vision.detect.detect_cracks`` (YOLOv8 over four
-overlapping quadrants), the boxes are bucketed into severe/moderate/minor by
+The upload is inspected by ``vision.detect.detect_cracks`` (YOLOv8 over a 3x3
+overlapping tile grid), the boxes are bucketed into severe/moderate/minor by
 ``integration.calculate_severity``, and ``rules.get_fallback_risk`` turns those
 counts plus the live weather into the verdict. Its
 ``"Priority: ... Reason: ... Action: ..."`` reply is split into JSON fields.
@@ -53,7 +53,13 @@ from integration import (  # noqa: E402
     get_weather_mock,
 )
 from rules import get_fallback_risk  # noqa: E402
-from backend.vision.detect import CONFIDENCE_THRESHOLD, IMAGE_SUFFIXES, MODEL_PATH, detect_cracks  # noqa: E402
+from backend.vision.detect import (  # noqa: E402
+    CONFIDENCE_THRESHOLD,
+    IMAGE_SUFFIXES,
+    MODEL_PATH,
+    TILES_PER_AXIS,
+    detect_cracks,
+)
 
 logger = logging.getLogger("cracksight.api")
 
@@ -406,7 +412,7 @@ def health() -> dict:
         "model": {
             "name": "YOLOv8",
             "weights": MODEL_PATH.name,
-            "quadrants": 4,
+            "quadrants": TILES_PER_AXIS ** 2,
             "confidence_threshold": CONFIDENCE_THRESHOLD,
         },
         "metrics": None,

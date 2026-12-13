@@ -5,9 +5,11 @@ runtime are deliberately not part of the deployment: torch alone keeps several
 hundred megabytes resident, which is what pushed the free Render instance over
 its memory ceiling and killed ``/analyze`` mid-request.
 
-Every image is split into four overlapping quadrants before inference, because
-the model was trained on close-ups and misses cracks in wide shots. The boxes
-from all quadrants are mapped back to the original image and returned combined.
+Every image is split into a 3x3 grid of overlapping tiles before inference,
+because the model was trained on close-ups and misses cracks in wide shots. Each
+tile is roughly 38% of the frame, so a crack reaches the graph at close-up scale;
+the boxes from all nine tiles are mapped back to the original image and returned
+combined.
 
 Run this file directly to try the model on a single image:
 
@@ -48,11 +50,16 @@ CONFIDENCE_THRESHOLD = 0.35
 # ultralytics applies by default, so the output matches the .pt model.
 NMS_IOU = 0.7
 
-# Each quadrant covers half the image plus this much shared overlap, so a crack
-# lying on a quadrant border is still fully inside at least one crop.
+# Neighbouring tiles share this fraction of their own width/height, so a crack
+# lying on a tile border is still fully inside at least one crop.
 OVERLAP = 0.2
 
-# Two quadrants that see the same crack report nearly identical boxes; the
+# The image is covered by a TILES_PER_AXIS x TILES_PER_AXIS grid. Three is where a
+# tile is small enough to read like the close-ups the model was trained on, at
+# nine inferences per frame instead of the four a 2x2 split needed.
+TILES_PER_AXIS = 3
+
+# Two tiles that see the same crack report nearly identical boxes; the
 # lower-confidence copy is dropped once their IoU reaches this value.
 DEDUPE_IOU = 0.5
 
@@ -86,20 +93,34 @@ def load_model() -> ort.InferenceSession:
     return _session
 
 
-def _quadrant_windows(width: int, height: int, overlap: float) -> list[tuple[int, int, int, int]]:
-    """Return ``(left, top, right, bottom)`` crops covering the image in four overlapping quadrants.
+def _tile_windows(
+    width: int,
+    height: int,
+    overlap: float,
+    grid: int = TILES_PER_AXIS,
+) -> list[tuple[int, int, int, int]]:
+    """Return ``(left, top, right, bottom)`` crops covering the image in an overlapping ``grid`` x ``grid`` layout.
 
-    ``overlap`` is the fraction of the image width/height shared by neighbouring
-    quadrants: 0.2 means each crop is 60% of the image wide and the two columns
-    overlap over the middle 20%, giving top-left, top-right, bottom-left and
-    bottom-right. A tiny image collapses to fewer distinct crops.
+    ``overlap`` is the fraction of a tile shared with its neighbour along an axis:
+    0.2 means adjacent tiles overlap by a fifth of their own width, so a crack
+    lying on a tile border is still fully inside at least one of them. Each tile
+    is therefore ``1 / (grid - (grid - 1) * overlap)`` of the image — 38% of the
+    frame for the default 3x3 — which is what turns a wide shot back into the
+    close-up scale the model expects. An image too small to split collapses to
+    fewer distinct crops rather than producing empty ones.
     """
-    overlap = min(max(overlap, 0.0), 0.9)
-    crop_w = min(width, max(1, round(width * (1 + overlap) / 2)))
-    crop_h = min(height, max(1, round(height * (1 + overlap) / 2)))
+    grid = max(1, int(grid))
+    if grid == 1:
+        return [(0, 0, width, height)]
 
-    xs = sorted({0, width - crop_w})
-    ys = sorted({0, height - crop_h})
+    overlap = min(max(overlap, 0.0), 0.9)
+    span = grid - (grid - 1) * overlap
+    crop_w = min(width, max(1, round(width / span)))
+    crop_h = min(height, max(1, round(height / span)))
+
+    # Tiles start at an even stride so the last one lands exactly on the far edge.
+    xs = sorted({round(index * (width - crop_w) / (grid - 1)) for index in range(grid)})
+    ys = sorted({round(index * (height - crop_h) / (grid - 1)) for index in range(grid)})
 
     return [(left, top, left + crop_w, top + crop_h) for top in ys for left in xs]
 
@@ -224,7 +245,7 @@ def _detect_in_crop(
 
 
 def _dedupe(detections: list[dict], iou_threshold: float = DEDUPE_IOU) -> list[dict]:
-    """Drop the lower-confidence copy of a crack that two overlapping quadrants both reported."""
+    """Drop the lower-confidence copy of a crack that two overlapping tiles both reported."""
     kept: list[dict] = []
     for detection in sorted(detections, key=lambda item: item["confidence"], reverse=True):
         if any(
@@ -237,23 +258,40 @@ def _dedupe(detections: list[dict], iou_threshold: float = DEDUPE_IOU) -> list[d
     return kept
 
 
+def _decode_rgb(image_path: Path) -> np.ndarray:
+    """Decode ``image_path`` into an RGB array, preferring OpenCV.
+
+    ``cv2.imread`` applies the EXIF orientation and is the fast path. It hands
+    back BGR and refuses a few formats PIL handles (16-bit TIFF, CMYK JPEG), so
+    those fall back to PIL and are converted to the same RGB order — the graph
+    expects RGB, and every crop downstream relies on that.
+    """
+    frame = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+    if frame is not None:
+        return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+    with Image.open(image_path) as opened:
+        return np.asarray(ImageOps.exif_transpose(opened).convert("RGB"))
+
+
 def detect_cracks(
     image_path: str | Path,
     conf: float = CONFIDENCE_THRESHOLD,
     overlap: float = OVERLAP,
     dedupe: bool = True,
 ) -> list[dict]:
-    """Run the ONNX model over four overlapping quadrants and return the combined crack detections.
+    """Run the ONNX model over a 3x3 grid of overlapping tiles and return the combined detections.
 
-    The image is split into top-left, top-right, bottom-left and bottom-right
-    crops that share ``overlap`` of the image, every crop is run through the
-    model, and the resulting boxes are shifted back into original-image pixels.
+    The image is split into nine crops that share ``overlap`` of their width with
+    their neighbours, every crop is run through the model, and the resulting
+    boxes are shifted back into original-image pixels. Tiling is what lets the
+    model see a crack on a wide shot at the size it was trained on.
 
     Args:
         image_path: Path to the image to inspect.
         conf: Minimum confidence for a detection to be kept.
-        overlap: Fraction of the image width/height shared by neighbouring quadrants.
-        dedupe: Drop boxes that two overlapping quadrants reported for the same crack.
+        overlap: Fraction of a tile shared with its neighbour along each axis.
+        dedupe: Drop boxes that two overlapping tiles reported for the same crack.
 
     Returns:
         A list with one dict per detected crack:
@@ -273,14 +311,15 @@ def detect_cracks(
 
     session = load_model()
 
-    with Image.open(image_path) as opened:
-        image = ImageOps.exif_transpose(opened).convert("RGB")
-    width, height = image.size
+    # One decode for the whole frame; the nine tiles are then cropped out of it
+    # with OpenCV indexing, which is a numpy view rather than a second decode.
+    frame = _decode_rgb(image_path)
+    height, width = frame.shape[:2]
 
     detections: list[dict] = []
-    for left, top, right, bottom in _quadrant_windows(width, height, overlap):
-        # PIL hands back RGB, which is the order the graph expects.
-        crop = np.asarray(image.crop((left, top, right, bottom)))
+    for left, top, right, bottom in _tile_windows(width, height, overlap):
+        # cv2.resize wants a contiguous buffer, and a slice is a strided view.
+        crop = np.ascontiguousarray(frame[top:bottom, left:right])
         detections.extend(_detect_in_crop(session, crop, conf, left, top, width, height))
 
     return _dedupe(detections) if dedupe else detections
