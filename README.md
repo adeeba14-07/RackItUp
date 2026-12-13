@@ -12,7 +12,6 @@ Combining computer vision, real-time weather intelligence, and AI-powered reason
 ### 🚀 Live Application
 
 - **Live Demo:** https://crack-sight.vercel.app
-- **Backend API:** https://cracksight-7gtt.onrender.com/docs
 
 ### 🛠️ Built With
 
