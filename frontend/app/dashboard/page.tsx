@@ -974,7 +974,25 @@ export default function DashboardPage() {
         return;
       }
 
-      const { error: insertError } = await supabase.from("scans").insert({
+      // A REST request only runs as `authenticated` when it carries the user's
+      // access token. With none the SDK sends the anon key instead, and PostgREST
+      // answers 42501 "permission denied for table scans" — `anon` holds no
+      // privilege on public.scans by design. So the session is read here and its
+      // token handed to the client explicitly, instead of trusting the cached
+      // client to still be holding one.
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session) {
+        setHistoryNote(
+          "Your session has expired, so this scan was not added to your history. Sign in again and re-run the analysis.",
+        );
+        return;
+      }
+
+      const authed = createClient(session.access_token);
+      const { error: insertError } = await authed.from("scans").insert({
         id: data.scan_id,
         user_id: user.id,
         created_at: data.timestamp,
