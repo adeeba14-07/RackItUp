@@ -5,11 +5,11 @@ runtime are deliberately not part of the deployment: torch alone keeps several
 hundred megabytes resident, which is what pushed the free Render instance over
 its memory ceiling and killed ``/analyze`` mid-request.
 
-Every image is split into a 3x3 grid of overlapping tiles before inference,
-because the model was trained on close-ups and misses cracks in wide shots. Each
-tile is roughly 38% of the frame, so a crack reaches the graph at close-up scale;
-the boxes from all nine tiles are mapped back to the original image and returned
-combined.
+Every image is split into a TILES_PER_AXIS x TILES_PER_AXIS grid of overlapping
+tiles before inference, because the model was trained on close-ups and misses
+cracks in wide shots. Each tile is roughly 29% of the frame, so a crack reaches
+the graph at close-up scale; the boxes from all sixteen tiles are mapped back to
+the original image and returned combined.
 
 Before the split, the frame is flattened to greyscale and equalised with CLAHE
 (Contrast Limited Adaptive Histogram Equalisation). Wide and dark shots put most
@@ -60,10 +60,11 @@ NMS_IOU = 0.7
 # lying on a tile border is still fully inside at least one crop.
 OVERLAP = 0.2
 
-# The image is covered by a TILES_PER_AXIS x TILES_PER_AXIS grid. Three is where a
-# tile is small enough to read like the close-ups the model was trained on, at
-# nine inferences per frame instead of the four a 2x2 split needed.
-TILES_PER_AXIS = 3
+# The image is covered by a TILES_PER_AXIS x TILES_PER_AXIS grid. Four shrinks a
+# tile to roughly 29% of the frame — down from 38% at three — so a crack spans
+# more pixels on its way into the graph. The cost is sixteen inferences per frame
+# rather than nine, which is the slowest part of /analyze.
+TILES_PER_AXIS = 4
 
 # Two tiles that see the same crack report nearly identical boxes; the
 # lower-confidence copy is dropped once their IoU reaches this value.
@@ -119,8 +120,8 @@ def _tile_windows(
     ``overlap`` is the fraction of a tile shared with its neighbour along an axis:
     0.2 means adjacent tiles overlap by a fifth of their own width, so a crack
     lying on a tile border is still fully inside at least one of them. Each tile
-    is therefore ``1 / (grid - (grid - 1) * overlap)`` of the image — 38% of the
-    frame for the default 3x3 — which is what turns a wide shot back into the
+    is therefore ``1 / (grid - (grid - 1) * overlap)`` of the image — 29% of the
+    frame for the default 4x4 — which is what turns a wide shot back into the
     close-up scale the model expects. An image too small to split collapses to
     fewer distinct crops rather than producing empty ones.
     """
@@ -314,9 +315,9 @@ def detect_cracks(
     dedupe: bool = True,
     enhance: bool = True,
 ) -> list[dict]:
-    """Run the ONNX model over a 3x3 grid of overlapping tiles and return the combined detections.
+    """Run the ONNX model over a TILES_PER_AXIS x TILES_PER_AXIS tile grid and return the combined detections.
 
-    The image is split into nine crops that share ``overlap`` of their width with
+    The image is split into sixteen crops that share ``overlap`` of their width with
     their neighbours, every crop is run through the model, and the resulting
     boxes are shifted back into original-image pixels. Tiling is what lets the
     model see a crack on a wide shot at the size it was trained on.
@@ -348,7 +349,7 @@ def detect_cracks(
 
     session = load_model()
 
-    # One decode for the whole frame; the nine tiles are then cropped out of it
+    # One decode for the whole frame; the sixteen tiles are then cropped out of it
     # with OpenCV indexing, which is a numpy view rather than a second decode.
     frame = _decode_rgb(image_path)
     # Enhancement runs on the whole frame, not per tile: CLAHE adapts to the

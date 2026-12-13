@@ -8,7 +8,7 @@ Run it from the repository root:
 
     uvicorn backend.main:app --reload --port 8000
 
-The upload is inspected by ``vision.detect.detect_cracks`` (YOLOv8 over a 3x3
+The upload is inspected by ``vision.detect.detect_cracks`` (YOLOv8 over a 4x4
 overlapping tile grid), the boxes are bucketed into severe/moderate/minor by
 ``integration.calculate_severity``, and ``rules.get_fallback_risk`` turns those
 counts plus the live weather into the verdict. Its
