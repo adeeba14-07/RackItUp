@@ -94,3 +94,106 @@ body {
     opacity: 1;
   }
 }
+
+/* ---------------------------------------------------------------- print
+   Printing a report should put a clean A4 document on the paper, not a
+   screenshot of a dark dashboard. `data-print` is the hook the shell and the
+   report dialog carry, so these rules never depend on Tailwind class names
+   that change with the design:
+
+     data-print="root"   the app frame — repainted white
+     data-print="hide"   app chrome: sidebar, mobile strip, ambient light,
+                         the page header and the list behind the dialog
+     data-print="sheet"  the open report — flattened into the document
+
+   Browsers skip background colours by default, so a dark fill would not reach
+   the paper anyway; the rules below force white and ink regardless, so the
+   result is still right when "Background graphics" is ticked. */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  [data-print="root"] {
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  /* A sheet of paper has no scroll container, so nothing may clip it. */
+  [data-print="root"],
+  [data-print="root"] div {
+    overflow: visible !important;
+  }
+
+  [data-print="hide"] {
+    display: none !important;
+  }
+
+  /* The dialog's fixed, blurred, dark overlay becomes plain paper. */
+  [data-print="sheet"] {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* ...and the panel inside it loses its card chrome. */
+  [data-print="sheet"] > div {
+    max-width: none !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+  }
+
+  /* Everything on the sheet becomes ink on paper. The risk gauge keeps its
+     arc colour because that is an SVG `stroke` attribute, not a CSS colour. */
+  [data-print="sheet"] * {
+    background: transparent !important;
+    box-shadow: none !important;
+    filter: none !important;
+    text-shadow: none !important;
+    color: #111 !important;
+    border-color: #d4d4d8 !important;
+  }
+
+  /* Labels stay a shade lighter so the fields still read as a hierarchy. */
+  [data-print="sheet"] dt {
+    color: #52525b !important;
+  }
+
+  /* The gauge track is drawn in near-transparent white, which is invisible on
+     paper; repaint it grey so the dial still has a ring. */
+  [data-print="sheet"] .gauge-track {
+    stroke: #d4d4d8 !important;
+  }
+
+  [data-print="sheet"] img {
+    max-width: 100% !important;
+    height: auto !important;
+    border: 1px solid #d4d4d8 !important;
+  }
+
+  /* Controls are not document content. */
+  [data-print="sheet"] button {
+    display: none !important;
+  }
+
+  /* Never slice the frame or the verdict column across two sheets. */
+  [data-print="sheet"] aside,
+  [data-print="sheet"] img {
+    break-inside: avoid;
+  }
+}

@@ -135,6 +135,7 @@ export default function RiskGauge({
           fill="none"
           stroke="rgba(255,255,255,0.08)"
           strokeWidth={thickness}
+          className="gauge-track"
         />
         {/* Inner hairline for a dial-like depth */}
         <circle
@@ -144,6 +145,7 @@ export default function RiskGauge({
           fill="none"
           stroke="rgba(255,255,255,0.06)"
           strokeWidth={1}
+          className="gauge-track"
         />
         {/* Value arc */}
         <motion.circle

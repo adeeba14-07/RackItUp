@@ -115,7 +115,10 @@ function SidebarBody({
 
 export function Sidebar({ userName, userEmail }: UserProps) {
   return (
-    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-white/[0.03] px-4 py-6 backdrop-blur-xl lg:flex">
+    <aside
+      data-print="hide"
+      className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-white/[0.03] px-4 py-6 backdrop-blur-xl lg:flex"
+    >
       <Link
         href="/"
         className="flex items-center gap-2.5 rounded-xl px-2 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
@@ -155,7 +158,7 @@ export function MobileNav({ userName, userEmail }: UserProps) {
   }, [open]);
 
   return (
-    <div className="relative z-30 lg:hidden">
+    <div data-print="hide" className="relative z-30 lg:hidden">
       <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-white/[0.02] px-4 py-2.5">
         <button
           type="button"

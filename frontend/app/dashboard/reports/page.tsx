@@ -9,6 +9,7 @@ import {
   FileText,
   Loader2,
   MapPin,
+  Printer,
   RefreshCw,
   ShieldAlert,
   Wrench,
@@ -118,6 +119,7 @@ function ReportDialog({ scan, onClose }: { scan: ScanRecord; onClose: () => void
       aria-modal="true"
       aria-labelledby="report-title"
       onClick={onClose}
+      data-print="sheet"
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#05070c]/80 p-4 backdrop-blur-sm sm:p-8"
     >
       <div
@@ -139,14 +141,25 @@ function ReportDialog({ scan, onClose }: { scan: ScanRecord; onClose: () => void
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close report"
-            className="shrink-0 rounded-full border border-white/15 bg-white/5 p-2 text-slate-400 transition hover:border-white/30 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
-          >
-            <X aria-hidden className="size-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/40 bg-cyan-400/10 px-3.5 py-1.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-400/20 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
+            >
+              <Printer aria-hidden className="size-3.5" />
+              Download PDF
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close report"
+              className="rounded-full border border-white/15 bg-white/5 p-2 text-slate-400 transition hover:border-white/30 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
+            >
+              <X aria-hidden className="size-4" />
+            </button>
+          </div>
         </div>
 
         <div className="grid gap-5 px-5 py-5 sm:px-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
@@ -340,7 +353,10 @@ export default function ReportsPage() {
 
   return (
     <>
-      <header className="relative z-10 border-b border-white/10 px-4 py-5 sm:px-6 lg:px-8">
+      <header
+        data-print="hide"
+        className="relative z-10 border-b border-white/10 px-4 py-5 sm:px-6 lg:px-8"
+      >
         <Link
           href="/dashboard"
           className="inline-flex items-center gap-1.5 text-xs text-slate-400 transition-colors hover:text-cyan-200 focus-visible:ring-2 focus-visible:ring-cyan-300/60 focus-visible:outline-none"
@@ -365,7 +381,10 @@ export default function ReportsPage() {
         </div>
       </header>
 
-      <main className="relative z-10 w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+      <main
+        data-print="hide"
+        className="relative z-10 w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8"
+      >
         {state.status === "loading" ? (
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-20 text-center">
             <span role="status" className="inline-flex items-center gap-2 text-sm text-slate-400">
