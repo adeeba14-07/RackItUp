@@ -100,6 +100,13 @@ function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** A dropped file is a video when the browser says so, or when its name does. */
+function isVideoFile(file: File) {
+  return (
+    file.type.startsWith("video/") || /\.(mp4|mov|m4v|avi|webm|mkv)$/i.test(file.name)
+  );
+}
+
 /** `2026-03-12T09:41:07+00:00` → `12 Mar 2026, 09:41`; unparsable values pass through. */
 function formatStamp(timestamp: string) {
   const date = new Date(timestamp);
@@ -289,7 +296,7 @@ function UploadZone({
       <input
         id="scan-file"
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         disabled={disabled}
         className="sr-only"
         onChange={(event) => onFile(event.target.files?.[0] ?? null)}
@@ -312,7 +319,8 @@ function UploadZone({
         {file ? "Drop another frame to replace" : "Drop a frame to inspect"}
       </p>
       <p className="mt-2 max-w-sm text-sm text-slate-400">
-        Bridge frames or close-up crack shots. JPG, PNG, WEBP, BMP or TIFF.
+        Bridge frames or close-up crack shots. JPG, PNG, WEBP, BMP or TIFF — or an
+        MP4/MOV video, inspected from its first frame.
       </p>
 
       {file ? (
@@ -633,18 +641,30 @@ function PreviewPanel({
 
   const width = result?.image_width || scan.width;
   const height = result?.image_height || scan.height;
+  const isVideo = isVideoFile(scan.file);
 
   return (
     <div className="relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-2xl border border-white/10 bg-black/50 lg:aspect-auto lg:h-full lg:min-h-[440px]">
       <div className="relative max-h-full">
-        <Image
-          src={scan.url}
-          alt={`Uploaded inspection frame: ${scan.file.name}`}
-          width={width || 1200}
-          height={height || 800}
-          unoptimized
-          className="block h-auto max-h-[min(72vh,640px)] w-auto max-w-full object-contain"
-        />
+        {isVideo ? (
+          <video
+            src={scan.url}
+            aria-label={`Uploaded inspection video: ${scan.file.name}`}
+            muted
+            playsInline
+            preload="metadata"
+            className="block h-auto max-h-[min(72vh,640px)] w-auto max-w-full object-contain"
+          />
+        ) : (
+          <Image
+            src={scan.url}
+            alt={`Uploaded inspection frame: ${scan.file.name}`}
+            width={width || 1200}
+            height={height || 800}
+            unoptimized
+            className="block h-auto max-h-[min(72vh,640px)] w-auto max-w-full object-contain"
+          />
+        )}
         {result && !analyzing ? (
           <DetectionOverlay
             detections={result.detections}
@@ -937,6 +957,22 @@ export default function DashboardPage() {
     setScan({ file: next, url, width: 0, height: 0 });
 
     // The browser knows the frame's pixel size; the overlay needs it to place boxes.
+    if (isVideoFile(next)) {
+      // A video is inspected from its first frame, so that is the frame whose
+      // pixel size the overlay needs — a plain Image probe never loads it.
+      const videoProbe = document.createElement("video");
+      videoProbe.preload = "metadata";
+      videoProbe.onloadedmetadata = () => {
+        setScan((current) =>
+          current && current.url === url
+            ? { ...current, width: videoProbe.videoWidth, height: videoProbe.videoHeight }
+            : current,
+        );
+      };
+      videoProbe.src = url;
+      return;
+    }
+
     const probe = new window.Image();
     probe.onload = () => {
       setScan((current) =>

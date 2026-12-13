@@ -75,6 +75,11 @@ DEFAULT_STRUCTURE_TYPE = "Road Bridge"
 DEFAULT_LAT = 56.0004
 DEFAULT_LON = -3.3884
 
+# Video containers accepted by /analyze. Detection works on a single still, so a
+# video is reduced to its first frame before the model ever sees it; MP4 and MOV
+# are what the dashboard offers, the rest come free with OpenCV's decoder.
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".avi", ".webm", ".mkv"}
+
 # OpenCV works in BGR: pure red boxes, white labels sitting on them.
 BOX_COLOR = (0, 0, 255)
 LABEL_COLOR = (255, 255, 255)
@@ -278,6 +283,43 @@ def parse_assessment(text: str) -> dict[str, str]:
     return {"priority": priority or "Unknown", "reason": reason, "action": action}
 
 
+def extract_first_frame(video_path: Path) -> Path:
+    """Write the first readable frame of ``video_path`` to a JPEG and return it.
+
+    The detector scores a single still, so a video is reduced to the frame it
+    starts on: the structure as it was when the recording began. The JPEG is a
+    temp file, and the caller is responsible for deleting it.
+
+    ``cv2.imencode``/``tofile`` are used rather than ``imwrite`` for the same
+    reason as ``annotate_image`` — the plain OpenCV helpers mangle non-ASCII
+    paths on Windows, and the upload lands in a user-scoped temp directory.
+
+    Raises:
+        ValueError: The container could not be opened, or held no readable frame.
+    """
+    capture = cv2.VideoCapture(str(video_path))
+    try:
+        if not capture.isOpened():
+            raise ValueError(
+                "The uploaded video could not be opened. Check the file plays, "
+                "and that it is an MP4 or MOV."
+            )
+
+        ok, frame = capture.read()
+        if not ok or frame is None:
+            raise ValueError("The uploaded video contained no readable frame.")
+    finally:
+        capture.release()
+
+    encoded, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+    if not encoded:
+        raise ValueError("The video's first frame could not be encoded as a JPEG.")
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp:
+        buffer.tofile(temp.name)
+        return Path(temp.name)
+
+
 def annotate_image(image_path: Path, detections: list[dict]) -> tuple[Path, int, int]:
     """Draw every detection onto a copy of the image and return the saved file.
 
@@ -438,7 +480,10 @@ def analyze(
     latitude: str = Form(""),
     longitude: str = Form(""),
 ) -> AnalyzeResponse:
-    """Run crack detection on an uploaded image and return the risk verdict.
+    """Run crack detection on an uploaded image or video and return the verdict.
+
+    A video is reduced to its first frame before detection, so an MP4 or MOV
+    comes back with the same annotated still an image upload would.
 
     The handler is a plain ``def`` on purpose: detection and drawing are CPU
     bound, so FastAPI runs it in a worker thread instead of stalling the event
@@ -451,8 +496,8 @@ def analyze(
     when a caller posts them.
     """
     suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in IMAGE_SUFFIXES:
-        allowed = ", ".join(sorted(IMAGE_SUFFIXES))
+    if suffix not in IMAGE_SUFFIXES and suffix not in VIDEO_SUFFIXES:
+        allowed = ", ".join(sorted(IMAGE_SUFFIXES | VIDEO_SUFFIXES))
         raise HTTPException(
             status_code=400,
             detail=f"Unsupported file type '{suffix or 'unknown'}'. Upload one of: {allowed}",
@@ -480,10 +525,19 @@ def analyze(
         shutil.copyfileobj(file.file, temp)
         temp_path = Path(temp.name)
 
+    # Everything below runs against `frame_path`: for an image that is the temp
+    # file the upload was written to, for a video it is the extracted still.
+    frame_path = temp_path
+
     try:
         try:
-            detections = detect_cracks(temp_path)
-            annotated_path, width, height = annotate_image(temp_path, detections)
+            # A video has no still to score until one is pulled out of it; the
+            # rest of this handler then treats that frame like any upload.
+            if suffix in VIDEO_SUFFIXES:
+                frame_path = extract_first_frame(temp_path)
+
+            detections = detect_cracks(frame_path)
+            annotated_path, width, height = annotate_image(frame_path, detections)
         except FileNotFoundError as error:
             # The YOLO weights are missing from vision/.
             raise HTTPException(status_code=500, detail=str(error)) from error
@@ -521,6 +575,9 @@ def analyze(
     finally:
         # The temp copy has served its purpose; the annotated image lives in static/.
         temp_path.unlink(missing_ok=True)
+        # A video leaves a second temp file behind: the frame pulled out of it.
+        if frame_path != temp_path:
+            frame_path.unlink(missing_ok=True)
 
     return AnalyzeResponse(
         scan_id=scan_id,
