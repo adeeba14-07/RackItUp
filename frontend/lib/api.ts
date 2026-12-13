@@ -42,7 +42,7 @@ export type Structure = {
 export type AnalysisResult = {
   scan_id: string;
   timestamp: string;
-  annotated_image_url: string;
+  annotated_image_base64: string;
   priority: string;
   risk_score: number;
   engine: string;
@@ -76,10 +76,28 @@ export type Health = {
   metrics: ModelMetrics | null;
 };
 
-/** `/analyze` returns root-relative static paths, so they are resolved against the API host. */
+/**
+ * Resolve a stored asset reference into something an `<img>`/`<Image>` can load.
+ *
+ * Absolute URLs, `data:` and `blob:` values are returned untouched — a data URL
+ * is already self-contained, so prefixing the API host onto it would corrupt it.
+ * Only a root-relative path still needs the API host in front.
+ */
 export function assetUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) return path;
+  if (/^(https?:\/\/|data:|blob:)/i.test(path)) return path;
   return `${API_BASE}${path.startsWith("/") ? "" : "/"}${path}`;
+}
+
+/**
+ * `/analyze` returns the annotated frame as bare base64, so it survives the
+ * ephemeral filesystem on Render. This turns it into a `src` value.
+ *
+ * A value that is already a data URL is passed through, which is what a scan row
+ * written by the previous release holds.
+ */
+export function annotatedDataUrl(base64: string): string {
+  if (base64.startsWith("data:")) return base64;
+  return `data:image/jpeg;base64,${base64}`;
 }
 
 /**

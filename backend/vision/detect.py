@@ -11,11 +11,12 @@ cracks in wide shots. Each tile is roughly 38% of the frame, so a crack reaches
 the graph at close-up scale; the boxes from all nine tiles are mapped back to
 the original image and returned combined.
 
-Before the split, the frame is flattened to greyscale and equalised with CLAHE
-(Contrast Limited Adaptive Histogram Equalisation). Wide and dark shots put most
-of their detail into a narrow band of grey levels, and a hairline crack is the
-first thing lost there; CLAHE re-spreads the local contrast so the crack keeps a
-clean edge when it reaches the graph.
+Before the split, the frame is flattened to greyscale, gamma-corrected, then
+equalised with CLAHE (Contrast Limited Adaptive Histogram Equalisation). Wide and
+dark shots put most of their detail into a narrow band of grey levels, and a
+hairline crack is the first thing lost there; gamma lifts the shadow end of the
+curve and CLAHE re-spreads the local contrast, so the crack keeps a clean edge
+when it reaches the graph.
 
 Run this file directly to try the model on a single image:
 
@@ -70,6 +71,13 @@ TILES_PER_AXIS = 3
 # lower-confidence copy is dropped once their IoU reaches this value.
 DEDUPE_IOU = 0.5
 
+# Gamma applied before CLAHE. A wide or shadowed frame piles its detail into the
+# bottom of the intensity range, where a hairline crack sits within a few grey
+# levels of the shadow around it. Gamma > 1 applies the curve ``(v/255) ** (1/gamma)``,
+# which stretches that dark end while leaving the highlights alone, so the crack
+# separates from its surroundings before CLAHE ever looks at local contrast.
+GAMMA = 1.5
+
 # CLAHE settings for the contrast pass run before tiling. The clip limit caps how
 # much contrast is invented in a flat region, so sensor noise is not stretched
 # into a false edge; 2.0 is the usual starting point for surface inspection. The
@@ -78,6 +86,13 @@ DEDUPE_IOU = 0.5
 # without washing out the sunlit half.
 CLAHE_CLIP_LIMIT = 2.0
 CLAHE_GRID = (8, 8)
+
+# Built once at import: cv2.LUT is a byte-table lookup, far cheaper than raising
+# every pixel of a multi-megapixel frame to a fractional power.
+_GAMMA_LUT = np.array(
+    [min(255, int(round(255.0 * (value / 255.0) ** (1.0 / GAMMA)))) for value in range(256)],
+    dtype=np.uint8,
+)
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 
@@ -293,9 +308,14 @@ def _decode_rgb(image_path: Path) -> np.ndarray:
 def _enhance_contrast(frame: np.ndarray) -> np.ndarray:
     """Lift faint cracks out of a wide or dark frame before it is tiled.
 
-    The frame is flattened to greyscale, equalised with CLAHE, then expanded back
-    to three channels in RGB order — the order the graph was exported with, and
-    the order every crop downstream assumes.
+    The frame is flattened to greyscale, gamma-corrected, equalised with CLAHE,
+    then expanded back to three channels in RGB order — the order the graph was
+    exported with, and the order every crop downstream assumes.
+
+    Gamma runs before CLAHE on purpose: it stretches the shadow end of the curve,
+    where a crack in a dark corner sits within a few grey levels of its
+    surroundings. Equalising first would spend CLAHE's local range on a histogram
+    still piled up against zero, lifting sensor noise as eagerly as the crack.
 
     Greyscale is deliberate: a crack is a luminance edge, and dropping the colour
     channels means the equalisation spends its whole range on the detail that
@@ -304,7 +324,10 @@ def _enhance_contrast(frame: np.ndarray) -> np.ndarray:
     loses that cue.
     """
     grey = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-    equalised = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_GRID).apply(grey)
+    brightened = cv2.LUT(grey, _GAMMA_LUT)
+    equalised = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_GRID).apply(
+        brightened
+    )
     return cv2.cvtColor(equalised, cv2.COLOR_GRAY2RGB)
 
 
@@ -327,7 +350,7 @@ def detect_cracks(
         conf: Minimum confidence for a detection to be kept.
         overlap: Fraction of a tile shared with its neighbour along each axis.
         dedupe: Drop boxes that two overlapping tiles reported for the same crack.
-        enhance: Run the greyscale + CLAHE pass before tiling. Turning it off
+        enhance: Run the greyscale + gamma + CLAHE pass before tiling. Turning it off
             feeds the original colour frame, which is worth comparing against on
             an image whose cracks are already high-contrast.
 

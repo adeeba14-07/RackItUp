@@ -16,8 +16,23 @@ import {
 } from "lucide-react";
 
 import RiskGauge, { RISK_STYLES, type Priority } from "@/components/RiskGauge";
-import { assetUrl } from "@/lib/api";
+import { annotatedDataUrl, assetUrl } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
+
+/**
+ * Turn a stored scan's image reference into a `src` an `<Image>` can load.
+ *
+ * New rows hold the annotated frame as a `data:` URL: the backend no longer
+ * writes to `/static`, because Render's filesystem is ephemeral and those paths
+ * 404'd as soon as the instance recycled. A row written before that change holds
+ * a root-relative `/static/...` path instead, which still needs the API host in
+ * front of it, and one written in between may hold bare base64 with no prefix.
+ */
+function reportImageSrc(stored: string): string {
+  if (/^(https?:\/\/|data:|blob:)/i.test(stored)) return stored;
+  if (stored.startsWith("/")) return assetUrl(stored);
+  return annotatedDataUrl(stored);
+}
 
 /** One row of `public.scans`, plus every column a printed report needs. */
 type ScanRecord = {
@@ -138,7 +153,7 @@ function ReportDialog({ scan, onClose }: { scan: ScanRecord; onClose: () => void
           <div className="min-w-0">
             {scan.annotated_image_url ? (
               <Image
-                src={assetUrl(scan.annotated_image_url)}
+                src={reportImageSrc(scan.annotated_image_url)}
                 alt={`Annotated inspection frame for ${scan.structure_name || "this scan"}`}
                 width={1200}
                 height={800}

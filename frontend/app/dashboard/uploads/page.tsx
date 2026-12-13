@@ -12,7 +12,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 
-import { API_BASE, type AnalysisResult } from "@/lib/api";
+import { API_BASE, annotatedDataUrl, type AnalysisResult } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 
 /**
@@ -80,13 +80,13 @@ export default function UploadsPage() {
       reason: data.reason,
       action: data.action,
       weather_description: data.weather.description,
-      annotated_image_url: data.annotated_image_url,
+      annotated_image_url: annotatedDataUrl(data.annotated_image_base64),
     });
 
     if (insertError) throw new Error(insertError.message);
   }
 
-  /** Analyze the dropped frame, record it, then hand the user to the overview. */
+  /** Analyze the dropped frame, record it, then hand the user to the report list. */
   async function handleFile(file: File) {
     if (busy) return;
 
@@ -141,7 +141,10 @@ export default function UploadsPage() {
     }
 
     setPhase("done");
-    router.push("/dashboard");
+    // The saved scan lives in Supabase, not in this page's state, so the list that
+    // actually reads it back is the honest place to land: the overview would show
+    // an empty form and the user would reasonably think nothing was recorded.
+    router.push("/dashboard/reports");
   }
 
   function handleDrop(event: DragEvent<HTMLLabelElement>) {

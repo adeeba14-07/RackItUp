@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 
 import RiskGauge, { RISK_STYLES, type Priority } from "@/components/RiskGauge";
-import { API_BASE, type AnalysisResult, type Detection, type Structure, type Weather } from "@/lib/api";
+import { API_BASE, annotatedDataUrl, type AnalysisResult, type Detection, type Structure, type Weather } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 
 /** Cubic-bezier "expo out" — matches the landing and login pages. */
@@ -1042,7 +1042,7 @@ export default function DashboardPage() {
         reason: data.reason,
         action: data.action,
         weather_description: data.weather.description,
-        annotated_image_url: data.annotated_image_url,
+        annotated_image_url: annotatedDataUrl(data.annotated_image_base64),
       });
 
       if (insertError) {

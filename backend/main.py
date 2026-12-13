@@ -20,6 +20,7 @@ returns to the dashboard's Inspections table.
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import shutil
@@ -65,7 +66,9 @@ logger = logging.getLogger("cracksight.api")
 
 BASE_DIR = Path(__file__).resolve().parent
 
-# Annotated frames are written here and served back under /static.
+# Kept for any file-based asset, but annotated frames no longer land here: the
+# filesystem on Render is ephemeral, so a /static URL stopped resolving as soon as
+# the instance recycled. The annotated frame now travels back inside the JSON.
 STATIC_DIR = BASE_DIR / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -150,7 +153,7 @@ class AnalyzeResponse(BaseModel):
 
     scan_id: str
     timestamp: str
-    annotated_image_url: str
+    annotated_image_base64: str
     priority: str
     risk_score: int
     engine: str
@@ -320,8 +323,8 @@ def extract_first_frame(video_path: Path) -> Path:
         return Path(temp.name)
 
 
-def annotate_image(image_path: Path, detections: list[dict]) -> tuple[Path, int, int]:
-    """Draw every detection onto a copy of the image and return the saved file.
+def annotate_image(image_path: Path, detections: list[dict]) -> tuple[str, int, int]:
+    """Draw every detection onto a copy of the image and return it base64-encoded.
 
     The frame's ``(width, height)`` come back with it, because the severity
     buckets are box-area ratios and are only meaningful against the real frame
@@ -368,13 +371,14 @@ def annotate_image(image_path: Path, detections: list[dict]) -> tuple[Path, int,
             cv2.LINE_AA,
         )
 
-    # A fresh name per upload, so two analyses never overwrite each other.
-    output_path = STATIC_DIR / f"annotated_{uuid.uuid4().hex[:12]}.jpg"
     written, buffer = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
     if not written:
         raise ValueError("The annotated image could not be encoded.")
-    buffer.tofile(str(output_path))
-    return output_path, width, height
+
+    # Base64 in the response rather than a file under /static: Render's filesystem
+    # is ephemeral, so a saved path stopped resolving as soon as the instance
+    # recycled and every report pointed at a 404. The bytes travel with the answer.
+    return base64.b64encode(buffer.tobytes()).decode("ascii"), width, height
 
 
 WEATHER_NUMERIC_FIELDS = ("temperature_c", "humidity_pct", "wind_kph")
@@ -537,7 +541,7 @@ def analyze(
                 frame_path = extract_first_frame(temp_path)
 
             detections = detect_cracks(frame_path)
-            annotated_path, width, height = annotate_image(frame_path, detections)
+            annotated_base64, width, height = annotate_image(frame_path, detections)
         except FileNotFoundError as error:
             # The YOLO weights are missing from vision/.
             raise HTTPException(status_code=500, detail=str(error)) from error
@@ -573,7 +577,8 @@ def analyze(
             }
         )
     finally:
-        # The temp copy has served its purpose; the annotated image lives in static/.
+        # The temp copy has served its purpose; the annotated frame is already
+        # encoded into `annotated_base64`, so there is no file left to keep.
         temp_path.unlink(missing_ok=True)
         # A video leaves a second temp file behind: the frame pulled out of it.
         if frame_path != temp_path:
@@ -582,7 +587,7 @@ def analyze(
     return AnalyzeResponse(
         scan_id=scan_id,
         timestamp=timestamp,
-        annotated_image_url=f"/static/{annotated_path.name}",
+        annotated_image_base64=annotated_base64,
         priority=fields["priority"],
         risk_score=risk_score(fields["priority"], severity, weather["description"]),
         engine=RULES_ENGINE,
