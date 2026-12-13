@@ -26,6 +26,18 @@ create index if not exists scans_user_created_idx
 
 alter table public.scans enable row level security;
 
+-- Table privileges. RLS filters *rows*, but Postgres refuses the statement
+-- before RLS is ever consulted when the role holds no privilege on the table —
+-- that refusal is the "permission denied for table scans" (42501) the dashboard
+-- was hitting, and no policy can fix it. Supabase grants these automatically
+-- when a table is created through the dashboard UI; creating it with SQL does
+-- not, so they are spelled out here.
+--
+-- Only `authenticated` gets access: every row is scoped to a signed-in user, and
+-- leaving `anon` without a grant denies it at the privilege level.
+grant select, insert, delete on table public.scans to authenticated;
+
+
 drop policy if exists "Users read their own scans" on public.scans;
 create policy "Users read their own scans"
   on public.scans for select
